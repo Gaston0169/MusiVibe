@@ -170,6 +170,49 @@ struct DomainModelsTests {
         #expect(decodedPalette == defaultDark)
     }
 
+    @Test func decodingOutOfRangeRGBColorAndArtworkPaletteClampsValues() throws {
+        let decoder = JSONDecoder()
+
+        let rgbJSON = Data(#"{"red": -0.5, "green": 1.5, "blue": 0.5}"#.utf8)
+        let decodedRGB = try decoder.decode(RGBColor.self, from: rgbJSON)
+        #expect(decodedRGB.red == 0.0)
+        #expect(decodedRGB.green == 1.0)
+        #expect(decodedRGB.blue == 0.5)
+        #expect(decodedRGB.relativeLuminance >= 0.0)
+        #expect(decodedRGB.relativeLuminance <= 1.0)
+
+        let lowScrimPaletteJSON = Data(#"""
+            {
+              "primary": { "red": -0.5, "green": 1.5, "blue": 0.5 },
+              "secondary": { "red": 2.0, "green": -1.0, "blue": 0.25 },
+              "accent": { "red": 1.2, "green": -0.1, "blue": 0.8 },
+              "isLightBackground": false,
+              "recommendedScrimOpacity": -1.0
+            }
+            """#.utf8)
+        let decodedLowPalette = try decoder.decode(ArtworkPalette.self, from: lowScrimPaletteJSON)
+        #expect(decodedLowPalette.primary == RGBColor(red: 0.0, green: 1.0, blue: 0.5))
+        #expect(decodedLowPalette.secondary == RGBColor(red: 1.0, green: 0.0, blue: 0.25))
+        #expect(decodedLowPalette.accent == RGBColor(red: 1.0, green: 0.0, blue: 0.8))
+        #expect(decodedLowPalette.isLightBackground == false)
+        #expect(decodedLowPalette.recommendedScrimOpacity == 0.0)
+        let contrast = decodedLowPalette.primary.contrastRatio(against: decodedLowPalette.secondary)
+        #expect(contrast >= 1.0 && contrast <= 21.0)
+
+        let highScrimPaletteJSON = Data(#"""
+            {
+              "primary": { "red": 0.0, "green": 0.0, "blue": 0.0 },
+              "secondary": { "red": 1.0, "green": 1.0, "blue": 1.0 },
+              "accent": { "red": 0.5, "green": 0.5, "blue": 0.5 },
+              "isLightBackground": true,
+              "recommendedScrimOpacity": 2.0
+            }
+            """#.utf8)
+        let decodedHighPalette = try decoder.decode(ArtworkPalette.self, from: highScrimPaletteJSON)
+        #expect(decodedHighPalette.isLightBackground == true)
+        #expect(decodedHighPalette.recommendedScrimOpacity == 1.0)
+    }
+
     @Test func searchScopeCoversAllFourFiltersInOrderAndCanonicalKeys() {
         #expect(SearchScope.allCases == [.all, .tracks, .artists, .playlists])
         #expect(SearchScope.all.id == "all")

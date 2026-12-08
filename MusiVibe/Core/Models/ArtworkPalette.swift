@@ -11,10 +11,24 @@ struct RGBColor: Hashable, Codable, Sendable {
     let green: Double
     let blue: Double
 
+    private enum CodingKeys: String, CodingKey {
+        case red
+        case green
+        case blue
+    }
+
     init(red: Double, green: Double, blue: Double) {
         self.red = clampUnitInterval(red)
         self.green = clampUnitInterval(green)
         self.blue = clampUnitInterval(blue)
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let red = try container.decode(Double.self, forKey: .red)
+        let green = try container.decode(Double.self, forKey: .green)
+        let blue = try container.decode(Double.self, forKey: .blue)
+        self.init(red: red, green: green, blue: blue)
     }
 
     /// Relative luminance using the exact WCAG 2.1 sRGB linearization piecewise function.
@@ -47,6 +61,14 @@ struct ArtworkPalette: Hashable, Codable, Sendable {
     let isLightBackground: Bool
     let recommendedScrimOpacity: Double
 
+    private enum CodingKeys: String, CodingKey {
+        case primary
+        case secondary
+        case accent
+        case isLightBackground
+        case recommendedScrimOpacity
+    }
+
     init(
         primary: RGBColor,
         secondary: RGBColor,
@@ -59,6 +81,22 @@ struct ArtworkPalette: Hashable, Codable, Sendable {
         self.accent = accent
         self.isLightBackground = isLightBackground
         self.recommendedScrimOpacity = clampUnitInterval(recommendedScrimOpacity)
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let primary = try container.decode(RGBColor.self, forKey: .primary)
+        let secondary = try container.decode(RGBColor.self, forKey: .secondary)
+        let accent = try container.decode(RGBColor.self, forKey: .accent)
+        let isLightBackground = try container.decode(Bool.self, forKey: .isLightBackground)
+        let recommendedScrimOpacity = try container.decode(Double.self, forKey: .recommendedScrimOpacity)
+        self.init(
+            primary: primary,
+            secondary: secondary,
+            accent: accent,
+            isLightBackground: isLightBackground,
+            recommendedScrimOpacity: recommendedScrimOpacity
+        )
     }
 
     /// Fallback dark palette matching `#121216`, `#1C1C24`, and dark `BrandAccent` (`#FF5277`).
