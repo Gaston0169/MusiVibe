@@ -106,13 +106,13 @@ struct StateFeedbackView: View {
                     Text(actionTitleKey)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(
+                            minWidth: AppMetrics.minTouchTarget,
+                            minHeight: AppMetrics.minTouchTarget
+                        )
                 }
                 .buttonStyle(.glassProminent)
                 .tint(AppColors.primaryActionFill)
-                .frame(
-                    minWidth: AppMetrics.minTouchTarget,
-                    minHeight: AppMetrics.minTouchTarget
-                )
                 .padding(.top, AppMetrics.bezelControlPadding)
             }
         }

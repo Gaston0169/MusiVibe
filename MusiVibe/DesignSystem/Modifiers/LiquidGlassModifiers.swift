@@ -79,6 +79,7 @@ struct LiquidGlassSurfaceModifier<SurfaceShape: InsettableShape>: ViewModifier {
 
 extension View {
     /// Applies iOS 26 Liquid Glass to a floating control, switching to an opaque bordered surface under Reduce Transparency.
+    @MainActor
     func musivibeGlass<S: InsettableShape>(
         _ style: LiquidGlassStyle = .regular,
         in shape: S = Capsule()
