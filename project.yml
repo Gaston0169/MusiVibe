@@ -1,0 +1,50 @@
+name: MusiVibe
+options:
+  bundleIdPrefix: com.musivibe
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.0"
+  defaultConfig: Debug
+  groupSortPosition: top
+
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+
+targets:
+  MusiVibe:
+    type: application
+    platform: iOS
+    sources:
+      - path: MusiVibe
+        excludes:
+          - "Resources/Info.plist"
+    info:
+      path: MusiVibe/Resources/Info.plist
+    settings:
+      base:
+        INFOPLIST_FILE: MusiVibe/Resources/Info.plist
+
+  MusiVibeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - MusiVibeTests
+    dependencies:
+      - target: MusiVibe
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+
+schemes:
+  MusiVibe:
+    build:
+      targets:
+        MusiVibe: all
+        MusiVibeTests:
+          - test
+    test:
+      targets:
+        - MusiVibeTests

@@ -1,0 +1,22 @@
+# Secrets & local configuration
+Config/Secrets.xcconfig
+
+# Agent / workspace tooling
+.superpowers/
+.agents/
+
+# Xcode & Swift build artifacts
+*.xcodeproj/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+DerivedData/
+.build/
+*.xcuserstate
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# macOS
+.DS_Store
