@@ -1,0 +1,98 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Build configuration
+        required: false
+        default: Release
+        type: choice
+        options:
+          - Release
+          - Debug
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    name: Build Unsigned IPA (iOS 26)
+    runs-on: macos-26
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26 if installed
+        run: |
+          XCODE_26=$(python3 -c 'import glob, re; apps = glob.glob("/Applications/Xcode_26*.app"); print(max(apps, key=lambda p: tuple(int(x) for x in re.findall(r"\d+", p.rsplit("/", 1)[-1]))) if apps else "")')
+          if [ -n "$XCODE_26" ] && [ -d "$XCODE_26/Contents/Developer" ]; then
+            sudo xcode-select -s "$XCODE_26/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Configure optional API key secret
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          if [ -n "$YOUTUBE_API_KEY" ]; then
+            umask 077
+            printf 'YOUTUBE_API_KEY = %s\n' "$YOUTUBE_API_KEY" > Config/Secrets.xcconfig
+            echo "Injected YOUTUBE_API_KEY from GitHub Secrets."
+          else
+            echo "No YOUTUBE_API_KEY secret set; building with empty API key."
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Archive unsigned iOS app
+        env:
+          BUILD_CONFIG: ${{ inputs.configuration || 'Release' }}
+        run: |
+          env NSUnbufferedIO=YES xcodebuild archive \
+            -project MusiVibe.xcodeproj \
+            -scheme MusiVibe \
+            -configuration "$BUILD_CONFIG" \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/MusiVibe.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package MusiVibe-unsigned.ipa
+        run: |
+          APP_PATH="$RUNNER_TEMP/MusiVibe.xcarchive/Products/Applications/MusiVibe.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: MusiVibe.app not found at $APP_PATH" >&2
+            exit 1
+          fi
+          rm -rf "$RUNNER_TEMP/ipa"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/MusiVibe.app"
+          rm -rf "$RUNNER_TEMP/ipa/Payload/MusiVibe.app/_CodeSignature"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/MusiVibe-unsigned.ipa" Payload)
+          ls -lh "$RUNNER_TEMP/MusiVibe-unsigned.ipa"
+          unzip -l "$RUNNER_TEMP/MusiVibe-unsigned.ipa" | grep -q "Payload/MusiVibe.app/Info.plist"
+
+      - name: Clean temporary secrets file
+        if: always()
+        run: rm -f Config/Secrets.xcconfig
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MusiVibe-unsigned-ipa
+          path: ${{ runner.temp }}/MusiVibe-unsigned.ipa
+          retention-days: 14
+          if-no-files-found: error
