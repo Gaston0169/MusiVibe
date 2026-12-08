@@ -92,11 +92,19 @@ enum URLValidator: Sendable {
         guard components.user == nil && components.password == nil else {
             throw .credentialsNotAllowed
         }
+        if let port = components.port {
+            throw .disallowedPort(port)
+        }
         if let host = components.host, !host.isEmpty, host.lowercased() != "localhost" {
             throw .disallowedHost(host)
         }
         let decodedPath = url.path(percentEncoded: false)
-        guard !decodedPath.isEmpty,
+        let hasControlCharacters = decodedPath.unicodeScalars.contains {
+            CharacterSet.controlCharacters.contains($0)
+        }
+        guard decodedPath.hasPrefix("/"),
+              decodedPath != "/",
+              !hasControlCharacters,
               !decodedPath.split(separator: "/").contains(".."),
               !url.pathComponents.contains("..")
         else {

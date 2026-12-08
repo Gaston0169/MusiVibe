@@ -158,7 +158,22 @@ struct URLValidatorTests {
             _ = try URLValidator.validate("file:///tmp/%2e%2e%2fetc/passwd", policy: .directAudio())
         }
         #expect(throws: SecurityError.invalidURL) {
+            _ = try URLValidator.validate("file:///tmp/..%00/etc/passwd", policy: .directAudio())
+        }
+        #expect(throws: SecurityError.invalidURL) {
+            _ = try URLValidator.validate("file:///tmp/audio%00.m4a", policy: .directAudio())
+        }
+        #expect(throws: SecurityError.invalidURL) {
             _ = try URLValidator.validate("file://localhost", policy: .directAudio())
+        }
+        #expect(throws: SecurityError.invalidURL) {
+            _ = try URLValidator.validate("file:relative.m4a", policy: .directAudio())
+        }
+        #expect(throws: SecurityError.invalidURL) {
+            _ = try URLValidator.validate("file:///", policy: .directAudio())
+        }
+        #expect(throws: SecurityError.disallowedPort(8080)) {
+            _ = try URLValidator.validate("file://localhost:8080/tmp/preview.m4a", policy: .directAudio())
         }
         #expect(throws: SecurityError.disallowedHost("evil.com")) {
             _ = try URLValidator.validate("file://evil.com/tmp/preview.m4a", policy: .directAudio())
