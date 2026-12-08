@@ -208,4 +208,32 @@ struct URLValidatorTests {
             _ = try URLValidator.validate("https://audio.cdn.example:8443/tracks/sample.m4a", policy: remotePolicy)
         }
     }
+
+    @Test func rejectsPercentEncodedHTTPSHostnamesWhileAllowingUppercaseAllowlistedHosts() throws {
+        let uppercaseURL = try URLValidator.validate(
+            "https://WWW.GOOGLEAPIS.COM/youtube/v3/search",
+            policy: .api
+        )
+        #expect(uppercaseURL.host(percentEncoded: false)?.lowercased() == "www.googleapis.com")
+
+        #expect {
+            _ = try URLValidator.validate("https://www%2egoogleapis%2ecom/youtube/v3/videos", policy: .api)
+        } throws: { error in
+            guard let securityError = error as? SecurityError,
+                  case .disallowedHost(let host) = securityError else {
+                return false
+            }
+            return host.contains("%")
+        }
+
+        #expect {
+            _ = try URLValidator.validate("https://%77%77%77.googleapis.com/youtube/v3/videos", policy: .api)
+        } throws: { error in
+            guard let securityError = error as? SecurityError,
+                  case .disallowedHost(let host) = securityError else {
+                return false
+            }
+            return host.contains("%")
+        }
+    }
 }

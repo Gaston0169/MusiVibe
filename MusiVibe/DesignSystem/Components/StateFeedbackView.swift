@@ -31,6 +31,7 @@ struct StateFeedbackView: View {
             feedbackBody
             ScrollView {
                 feedbackBody
+                    .frame(maxWidth: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -51,7 +52,6 @@ struct StateFeedbackView: View {
             case .empty(let symbol, let titleKey, let messageKey, let actionTitleKey, let action):
                 statusContent(
                     symbol: symbol,
-                    isSymbolDecorative: true,
                     titleKey: titleKey,
                     messageKey: messageKey,
                     actionTitleKey: actionTitleKey,
@@ -60,7 +60,6 @@ struct StateFeedbackView: View {
             case .error(let titleKey, let messageKey, let retryTitleKey, let onRetry):
                 statusContent(
                     symbol: "exclamationmark.triangle.fill",
-                    isSymbolDecorative: false,
                     titleKey: titleKey,
                     messageKey: messageKey,
                     actionTitleKey: retryTitleKey,
@@ -74,7 +73,6 @@ struct StateFeedbackView: View {
 
     private func statusContent(
         symbol: String,
-        isSymbolDecorative: Bool,
         titleKey: LocalizedStringKey,
         messageKey: LocalizedStringKey,
         actionTitleKey: LocalizedStringKey?,
@@ -84,7 +82,7 @@ struct StateFeedbackView: View {
             Image(systemName: symbol)
                 .font(.largeTitle)
                 .foregroundStyle(AppColors.brandAccent)
-                .accessibilityHidden(isSymbolDecorative)
+                .accessibilityHidden(true)
 
             Text(titleKey)
                 .font(AppTypography.sectionTitle)

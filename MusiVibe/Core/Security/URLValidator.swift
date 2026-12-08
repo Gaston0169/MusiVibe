@@ -62,6 +62,13 @@ enum URLValidator: Sendable {
         }
 
         let host = rawHost.lowercased()
+        guard let percentHost = components.percentEncodedHost else {
+            throw .disallowedHost(rawHost)
+        }
+        guard percentHost.lowercased() == host else {
+            throw .disallowedHost(percentHost)
+        }
+
         let allowedHosts = allowedHosts(for: policy)
         guard allowedHosts.contains(host) else {
             throw .disallowedHost(host)

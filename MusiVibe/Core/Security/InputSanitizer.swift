@@ -35,18 +35,20 @@ enum InputSanitizer: Sendable {
     }
 
     private static func sanitize(_ raw: String, maxLength: Int) -> String {
+        let rawScalars = Array(raw.unicodeScalars)
         var scalars = String.UnicodeScalarView()
-        scalars.reserveCapacity(raw.unicodeScalars.count)
+        scalars.reserveCapacity(rawScalars.count)
         var lastWasSpace = true
 
-        for scalar in raw.unicodeScalars {
+        for index in rawScalars.indices {
+            let scalar = rawScalars[index]
             // Map whitespace/newlines to ASCII space before stripping control characters so "\r\n" acts as a separator.
             if CharacterSet.whitespacesAndNewlines.contains(scalar) {
                 if !lastWasSpace {
                     scalars.append(asciiSpace)
                     lastWasSpace = true
                 }
-            } else if !isDisallowedScalar(scalar) {
+            } else if isAllowedScalar(scalar, at: index, in: rawScalars) {
                 scalars.append(scalar)
                 lastWasSpace = false
             }
@@ -56,11 +58,30 @@ enum InputSanitizer: Sendable {
         return String(cleaned.prefix(maxLength)).trimmingCharacters(in: .whitespaces)
     }
 
-    private static func isDisallowedScalar(_ scalar: Unicode.Scalar) -> Bool {
-        // Preserve ZWJ (U+200D) before checking .controlCharacters because Foundation includes Unicode Cf format scalars.
+    private static func isAllowedScalar(
+        _ scalar: Unicode.Scalar,
+        at index: Int,
+        in rawScalars: [Unicode.Scalar]
+    ) -> Bool {
+        // Preserve ZWJ (U+200D) only when joining an emoji sequence; otherwise strip it with Cf control scalars.
         if scalar.value == 0x200D {
+            return isJoiningEmojiZWJ(at: index, in: rawScalars)
+        }
+        return !isDisallowedScalar(scalar)
+    }
+
+    private static func isJoiningEmojiZWJ(at index: Int, in rawScalars: [Unicode.Scalar]) -> Bool {
+        guard index > 0, index + 1 < rawScalars.count else {
             return false
         }
+        let prev = rawScalars[index - 1]
+        let next = rawScalars[index + 1]
+        return (prev.properties.isEmoji || prev.value == 0xFE0F)
+            && next.properties.isEmoji
+            && next.value != 0x200D
+    }
+
+    private static func isDisallowedScalar(_ scalar: Unicode.Scalar) -> Bool {
         if CharacterSet.controlCharacters.contains(scalar) {
             return true
         }

@@ -7,7 +7,11 @@ protocol APIRequestAuthorizer: Sendable {
 }
 
 /// Reads the YouTube Data API key and iOS Bundle Identifier and injects them only into validated Google API requests.
-struct SecretsConfigAuthorizer: APIRequestAuthorizer {
+struct SecretsConfigAuthorizer: APIRequestAuthorizer, CustomDebugStringConvertible {
+    private static let rfc3986Unreserved = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    )
+
     private let apiKey: String?
     private let bundleIdentifier: String?
 
@@ -30,6 +34,10 @@ struct SecretsConfigAuthorizer: APIRequestAuthorizer {
         apiKey != nil && bundleIdentifier != nil
     }
 
+    var debugDescription: String {
+        "SecretsConfigAuthorizer(isConfigured: \(isConfigured))"
+    }
+
     /// Authorizes `request` by validating the `.api` policy first, then attaching `key` and `X-Ios-Bundle-Identifier`.
     func authorize(_ request: inout URLRequest) throws(SecurityError) {
         guard let apiKey else {
@@ -47,10 +55,13 @@ struct SecretsConfigAuthorizer: APIRequestAuthorizer {
         guard var components = URLComponents(url: validatedURL, resolvingAgainstBaseURL: false) else {
             throw .invalidURL
         }
-        var queryItems = components.queryItems ?? []
-        queryItems.removeAll { $0.name == "key" }
-        queryItems.append(URLQueryItem(name: "key", value: apiKey))
-        components.queryItems = queryItems
+        var queryItems = components.percentEncodedQueryItems ?? []
+        queryItems.removeAll { $0.name == "key" || $0.name.removingPercentEncoding == "key" }
+        guard let encodedAPIKey = apiKey.addingPercentEncoding(withAllowedCharacters: Self.rfc3986Unreserved) else {
+            throw .invalidURL
+        }
+        queryItems.append(URLQueryItem(name: "key", value: encodedAPIKey))
+        components.percentEncodedQueryItems = queryItems
 
         guard let authorizedURL = components.url else {
             throw .invalidURL
@@ -67,7 +78,8 @@ struct SecretsConfigAuthorizer: APIRequestAuthorizer {
         let trimmed = rawString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               trimmed.caseInsensitiveCompare("YOUR_API_KEY_HERE") != .orderedSame,
-              !trimmed.contains("$(")
+              !trimmed.contains("$("),
+              !trimmed.contains("${")
         else {
             return nil
         }

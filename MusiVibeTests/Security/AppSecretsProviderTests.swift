@@ -14,7 +14,9 @@ struct AppSecretsProviderTests {
             ["YOUTUBE_API_KEY": "your_api_key_here"],
             ["YOUTUBE_API_KEY": "  YOUR_API_KEY_HERE  "],
             ["YOUTUBE_API_KEY": "$(YOUTUBE_API_KEY)"],
-            ["YOUTUBE_API_KEY": "prefix$(SECRET_VALUE)"]
+            ["YOUTUBE_API_KEY": "prefix$(SECRET_VALUE)"],
+            ["YOUTUBE_API_KEY": "${YOUTUBE_API_KEY}"],
+            ["YOUTUBE_API_KEY": "prefix${SECRET_VALUE}"]
         ]
 
         let targetURL = try #require(URL(string: "https://www.googleapis.com/youtube/v3/videos?part=snippet"))
@@ -136,5 +138,44 @@ struct AppSecretsProviderTests {
     @Test func mainBundleFactoryConstructsSendableAuthorizer() {
         let authorizer: any APIRequestAuthorizer = SecretsConfigAuthorizer.mainBundle()
         _ = authorizer.isConfigured
+    }
+
+    @Test func preservesCallerPercentEncodingRedactsDebugOutputAndRejectsDollarBraceSyntax() throws {
+        let authorizer = SecretsConfigAuthorizer(
+            infoDictionary: ["YOUTUBE_API_KEY": "TEST_KEY+1=2&3%4"],
+            bundleIdentifier: "com.musivibe.ios"
+        )
+        #expect(authorizer.isConfigured == true)
+
+        let searchURL = try #require(
+            URL(string: "https://www.googleapis.com/youtube/v3/search?q=A%2BB&part=snippet")
+        )
+        var request = URLRequest(url: searchURL)
+        try authorizer.authorize(&request)
+
+        let authorizedAbsolute = try #require(request.url?.absoluteString)
+        #expect(authorizedAbsolute.contains("q=A%2BB"))
+        #expect(authorizedAbsolute.contains("part=snippet"))
+        #expect(authorizedAbsolute.contains("key=TEST_KEY%2B1%3D2%263%254"))
+
+        let authorizedURL = try #require(request.url)
+        let components = try #require(URLComponents(url: authorizedURL, resolvingAgainstBaseURL: false))
+        #expect(components.queryItems?.first(where: { $0.name == "key" })?.value == "TEST_KEY+1=2&3%4")
+
+        let reflected = String(reflecting: authorizer)
+        #expect(!reflected.contains("TEST_KEY"))
+        #expect(reflected == "SecretsConfigAuthorizer(isConfigured: true)")
+
+        let dollarBraceAuthorizer = SecretsConfigAuthorizer(
+            infoDictionary: ["YOUTUBE_API_KEY": "${YOUTUBE_API_KEY}"],
+            bundleIdentifier: "com.musivibe.ios"
+        )
+        #expect(dollarBraceAuthorizer.isConfigured == false)
+        #expect(String(reflecting: dollarBraceAuthorizer) == "SecretsConfigAuthorizer(isConfigured: false)")
+
+        var dollarBraceRequest = URLRequest(url: searchURL)
+        #expect(throws: SecurityError.missingAPIKey) {
+            try dollarBraceAuthorizer.authorize(&dollarBraceRequest)
+        }
     }
 }

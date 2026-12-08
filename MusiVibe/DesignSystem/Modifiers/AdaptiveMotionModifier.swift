@@ -21,6 +21,7 @@ enum AppMotion: Sendable {
         }
     }
 
+    @MainActor
     static func playerTransition(reduceMotion: Bool) -> AnyTransition {
         reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)
     }

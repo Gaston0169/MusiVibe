@@ -90,4 +90,43 @@ struct InputSanitizerTests {
         #expect(trimmedPlaylist == String(repeating: "a", count: 59))
         #expect(!trimmedPlaylist.hasSuffix(" "))
     }
+
+    @Test func stripsStandaloneAndNonJoiningZWJWhilePreservingEmojiSequences() throws {
+        #expect(throws: SecurityError.emptyInput) {
+            _ = try InputSanitizer.sanitizePlaylistName("\u{200D}")
+        }
+        #expect(throws: SecurityError.emptyInput) {
+            _ = try InputSanitizer.sanitizeSearchQuery("\u{200D}")
+        }
+        #expect(throws: SecurityError.emptyInput) {
+            _ = try InputSanitizer.sanitizePlaylistName("\u{200D}\u{200D}")
+        }
+        #expect(throws: SecurityError.emptyInput) {
+            _ = try InputSanitizer.sanitizeSearchQuery("\u{200D} \u{200D}")
+        }
+        #expect(InputSanitizer.sanitizeLocalFilter("\u{200D}") == "")
+        #expect(InputSanitizer.sanitizeLocalFilter("\u{200D} \u{200D}") == "")
+
+        #expect(throws: SecurityError.inputTooShort(minimum: 2)) {
+            _ = try InputSanitizer.sanitizeSearchQuery("\u{200D}a")
+        }
+        #expect(try InputSanitizer.sanitizePlaylistName("\u{200D}a") == "a")
+        #expect(try InputSanitizer.sanitizeSearchQuery("a\u{200D}b") == "ab")
+        #expect(try InputSanitizer.sanitizePlaylistName("a\u{200D}b") == "ab")
+
+        let familyMix = "👨‍👩‍👧‍👦 Mix"
+        let sanitizedFamilySearch = try InputSanitizer.sanitizeSearchQuery(familyMix)
+        #expect(sanitizedFamilySearch == familyMix)
+        #expect(sanitizedFamilySearch.unicodeScalars.contains { $0.value == 0x200D })
+
+        let coupleLove = "👩‍❤️‍👩 Love"
+        let sanitizedCoupleSearch = try InputSanitizer.sanitizeSearchQuery(coupleLove)
+        let sanitizedCouplePlaylist = try InputSanitizer.sanitizePlaylistName(coupleLove)
+        let sanitizedCoupleFilter = InputSanitizer.sanitizeLocalFilter(coupleLove)
+        #expect(sanitizedCoupleSearch == coupleLove)
+        #expect(sanitizedCouplePlaylist == coupleLove)
+        #expect(sanitizedCoupleFilter == coupleLove)
+        #expect(sanitizedCoupleSearch.count == 6)
+        #expect(sanitizedCoupleSearch.unicodeScalars.contains { $0.value == 0x200D })
+    }
 }
