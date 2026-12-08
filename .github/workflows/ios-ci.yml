@@ -18,7 +18,7 @@ jobs:
 
       - name: Select Xcode 26 if installed
         run: |
-          XCODE_26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          XCODE_26=$(python3 -c 'import glob, re; apps = glob.glob("/Applications/Xcode_26*.app"); print(max(apps, key=lambda p: tuple(int(x) for x in re.findall(r"\d+", p.rsplit("/", 1)[-1]))) if apps else "")')
           if [ -n "$XCODE_26" ] && [ -d "$XCODE_26/Contents/Developer" ]; then
             sudo xcode-select -s "$XCODE_26/Contents/Developer"
           fi

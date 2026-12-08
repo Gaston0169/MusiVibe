@@ -1,26 +1,22 @@
 name: MusiVibe
 options:
-  bundleIdPrefix: com.musivibe
   deploymentTarget:
     iOS: "26.0"
   xcodeVersion: "26.0"
   defaultConfig: Debug
   groupSortPosition: top
 
-configFiles:
-  Debug: Config/Base.xcconfig
-  Release: Config/Base.xcconfig
-
 targets:
   MusiVibe:
     type: application
     platform: iOS
+    configFiles:
+      Debug: Config/Base.xcconfig
+      Release: Config/Base.xcconfig
     sources:
       - path: MusiVibe
         excludes:
           - "Resources/Info.plist"
-    info:
-      path: MusiVibe/Resources/Info.plist
     settings:
       base:
         INFOPLIST_FILE: MusiVibe/Resources/Info.plist
@@ -34,9 +30,12 @@ targets:
       - target: MusiVibe
     settings:
       base:
-        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.musivibe.ios.tests
+        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+        TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
+        GENERATE_INFOPLIST_FILE: YES
 
 schemes:
   MusiVibe:
