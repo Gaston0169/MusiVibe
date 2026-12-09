@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import Testing
 @testable import MusiVibe
@@ -109,5 +110,51 @@ struct DesignSystemTests {
                 onRetry: {}
             )
         )
+    }
+
+    @Test func artworkURLResolverAcceptsYouTubeCDNsAndRejectsUntrustedHosts() throws {
+        let youtubeThumbnail = try #require(URL(string: "https://i.ytimg.com/vi/abc/hqdefault.jpg"))
+        let googleAvatar = try #require(URL(string: "https://yt3.googleusercontent.com/avatar"))
+        let insecureThumbnail = try #require(URL(string: "http://i.ytimg.com/vi/abc/hqdefault.jpg"))
+        let untrustedHost = try #require(URL(string: "https://evil.example.com/a.jpg"))
+
+        #expect(ArtworkURLResolver.validatedURL(from: youtubeThumbnail) == youtubeThumbnail)
+        #expect(ArtworkURLResolver.validatedURL(from: googleAvatar) == googleAvatar)
+        #expect(ArtworkURLResolver.validatedURL(from: nil) == nil)
+        #expect(ArtworkURLResolver.validatedURL(from: insecureThumbnail) == nil)
+        #expect(ArtworkURLResolver.validatedURL(from: untrustedHost) == nil)
+    }
+
+    @MainActor
+    @Test func sharedLibraryDesignComponentsConstructCleanly() throws {
+        let artworkURL = try #require(URL(string: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"))
+        let track = Track(
+            id: "dQw4w9WgXcQ",
+            title: "Instant Crush",
+            artistName: "Daft Punk",
+            artworkURL: artworkURL,
+            durationSeconds: 337,
+            source: .youTube(videoID: "dQw4w9WgXcQ")
+        )
+
+        _ = ArtworkImageView(url: artworkURL)
+        _ = ArtworkImageView(url: nil, size: 64, cornerRadius: 12, placeholderSymbol: "music.note.list")
+
+        _ = SectionHeaderView("library.section.collections")
+        _ = SectionHeaderView(
+            "library.section.playlists",
+            actionTitleKey: "action.create",
+            action: {}
+        )
+
+        _ = TrackRowView(track: track)
+        _ = TrackRowView(track: track, isFavorite: true, onTap: {})
+        _ = TrackRowView(track: track, isFavorite: false, onTap: nil) {
+            Button("action.favorite") {}
+        }
+        _ = TrackRowView(track: track, isFavorite: true, onTap: {}) {
+            Button("action.unfavorite") {}
+            Button("action.add_to_playlist") {}
+        }
     }
 }
