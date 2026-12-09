@@ -7,11 +7,6 @@ struct AddToPlaylistSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var newPlaylistName: String = ""
-
-    private var canCreatePlaylist: Bool {
-        (try? InputSanitizer.sanitizePlaylistName(newPlaylistName)) != nil
-    }
 
     var body: some View {
         NavigationStack {
@@ -25,44 +20,8 @@ struct AddToPlaylistSheet: View {
                     }
                 }
 
-                Section {
-                    TextField(
-                        LocalizedStringKey("playlist.name.placeholder"),
-                        text: $newPlaylistName
-                    )
-                    .textInputAutocapitalization(.words)
-                    .submitLabel(.done)
-                    .onSubmit {
-                        createPlaylistAndAddTrack()
-                    }
-
-                    Button {
-                        createPlaylistAndAddTrack()
-                    } label: {
-                        Text(LocalizedStringKey("action.create"))
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(
-                                minWidth: AppMetrics.minTouchTarget,
-                                maxWidth: .infinity,
-                                minHeight: AppMetrics.minTouchTarget
-                            )
-                    }
-                    .buttonStyle(.glassProminent)
-                    .tint(AppColors.primaryActionFill)
-                    .disabled(!canCreatePlaylist)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(
-                        EdgeInsets(
-                            top: 8,
-                            leading: AppMetrics.screenHorizontalPadding,
-                            bottom: 8,
-                            trailing: AppMetrics.screenHorizontalPadding
-                        )
-                    )
-                } header: {
-                    Text(LocalizedStringKey("playlist.add_sheet.new_section"))
-                        .accessibilityAddTraits(.isHeader)
+                NewPlaylistSectionView { playlistName in
+                    createPlaylistAndAddTrack(named: playlistName)
                 }
 
                 if !viewModel.playlists.isEmpty {
@@ -172,8 +131,7 @@ struct AddToPlaylistSheet: View {
                         .font(AppTypography.metadataMonospaced)
                         .foregroundStyle(AppColors.labelSecondary)
                 }
-
-                Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if isAlreadyAdded {
                     HStack(spacing: 4) {
@@ -184,6 +142,7 @@ struct AddToPlaylistSheet: View {
                         Text(LocalizedStringKey("playlist.add_sheet.already_added"))
                             .font(AppTypography.metadataMonospaced)
                             .foregroundStyle(AppColors.labelSecondary)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }
@@ -191,17 +150,74 @@ struct AddToPlaylistSheet: View {
         }
     }
 
-    private func createPlaylistAndAddTrack() {
-        guard canCreatePlaylist else {
-            return
-        }
-        guard let created = viewModel.createPlaylist(name: newPlaylistName) else {
+    private func createPlaylistAndAddTrack(named rawName: String) {
+        guard let created = viewModel.createPlaylist(name: rawName) else {
             return
         }
         _ = viewModel.addTrack(track, toPlaylist: created.id)
         if viewModel.errorMessageKey == nil {
             dismiss()
         }
+    }
+}
+
+private struct NewPlaylistSectionView: View {
+    let onCreate: @MainActor (String) -> Void
+
+    @State private var newPlaylistName = ""
+
+    private var canCreatePlaylist: Bool {
+        (try? InputSanitizer.sanitizePlaylistName(newPlaylistName)) != nil
+    }
+
+    var body: some View {
+        Section {
+            TextField(
+                LocalizedStringKey("playlist.name.placeholder"),
+                text: $newPlaylistName
+            )
+            .textInputAutocapitalization(.words)
+            .submitLabel(.done)
+            .onSubmit {
+                submitIfValid()
+            }
+
+            Button {
+                submitIfValid()
+            } label: {
+                Text(LocalizedStringKey("action.create"))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(
+                        minWidth: AppMetrics.minTouchTarget,
+                        maxWidth: .infinity,
+                        minHeight: AppMetrics.minTouchTarget
+                    )
+            }
+            .buttonStyle(.glassProminent)
+            .tint(AppColors.primaryActionFill)
+            .disabled(!canCreatePlaylist)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(
+                EdgeInsets(
+                    top: 8,
+                    leading: AppMetrics.screenHorizontalPadding,
+                    bottom: 8,
+                    trailing: AppMetrics.screenHorizontalPadding
+                )
+            )
+        } header: {
+            Text(LocalizedStringKey("playlist.add_sheet.new_section"))
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private func submitIfValid() {
+        guard canCreatePlaylist else {
+            return
+        }
+        onCreate(newPlaylistName)
     }
 }
 
@@ -261,10 +277,6 @@ struct PlaylistNameEditorSheet: View {
                         submitIfValid()
                     } label: {
                         Text(confirmTitleKey)
-                            .frame(
-                                minWidth: AppMetrics.minTouchTarget,
-                                minHeight: AppMetrics.minTouchTarget
-                            )
                     }
                     .buttonStyle(.glassProminent)
                     .tint(AppColors.primaryActionFill)

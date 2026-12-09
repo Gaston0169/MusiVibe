@@ -29,7 +29,6 @@ struct SectionHeaderView: View {
                 HStack(alignment: .firstTextBaseline, spacing: AppMetrics.bezelControlPadding) {
                     titleView
                     if actionTitleKey != nil, action != nil {
-                        Spacer(minLength: AppMetrics.bezelControlPadding)
                         actionButton(alignment: .trailing)
                     }
                 }
@@ -45,6 +44,7 @@ struct SectionHeaderView: View {
             .foregroundStyle(AppColors.labelPrimary)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
     }
 

@@ -169,10 +169,18 @@ struct LibraryRepositoryTests {
             fromOffsets: IndexSet(integer: 0),
             toOffset: 3
         )
-        #expect(
-            try harness.repository.fetchPlaylistDetail(id: playlist.id).tracks.map(\.id)
-                == ["A", "B", "C"]
+        let detailBeforeNoOp = try harness.repository.fetchPlaylistDetail(id: playlist.id)
+        #expect(detailBeforeNoOp.tracks.map(\.id) == ["A", "B", "C"])
+
+        harness.clock.advance(by: 15)
+        try harness.repository.moveTracks(
+            inPlaylist: playlist.id,
+            fromOffsets: IndexSet(integer: 1),
+            toOffset: 1
         )
+        let detailAfterNoOp = try harness.repository.fetchPlaylistDetail(id: playlist.id)
+        #expect(detailAfterNoOp.tracks.map(\.id) == ["A", "B", "C"])
+        #expect(detailAfterNoOp.updatedAt == detailBeforeNoOp.updatedAt)
 
         harness.clock.advance(by: 15)
         try harness.repository.removeTrack(trackID: "B", fromPlaylist: playlist.id)

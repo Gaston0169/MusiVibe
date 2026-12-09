@@ -588,7 +588,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Déjà ajoutée"
+            "value" : "Déjà ajouté"
           }
         }
       }
@@ -598,13 +598,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your Playlists"
+            "value" : "My Playlists"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vos playlists"
+            "value" : "Mes playlists"
           }
         }
       }

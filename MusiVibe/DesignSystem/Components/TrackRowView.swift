@@ -49,8 +49,7 @@ struct TrackRowView<MenuContent: View>: View {
                             .foregroundStyle(AppColors.labelSecondary)
                             .lineLimit(1)
                     }
-
-                    Spacer(minLength: 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                     if isFavorite || track.formattedDuration != nil {
                         HStack(spacing: 6) {
@@ -119,7 +118,6 @@ struct TrackRowView<MenuContent: View>: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
         } else {
             content()
                 .frame(

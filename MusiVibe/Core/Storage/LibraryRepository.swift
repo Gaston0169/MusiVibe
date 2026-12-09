@@ -176,7 +176,11 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
     ) throws(LibraryError) {
         let playlist = try fetchPlaylistEntity(id: playlistID)
         var ordered = playlist.orderedEntries
+        let originalIDs = ordered.map(\.id)
         Self.moveElements(&ordered, fromOffsets: fromOffsets, toOffset: toOffset)
+        if ordered.map(\.id) == originalIDs {
+            return
+        }
         for (index, entry) in ordered.enumerated() {
             entry.sortOrder = index
         }
@@ -381,6 +385,7 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         do {
             try modelContext.save()
         } catch {
+            modelContext.rollback()
             throw .persistenceFailed(error.localizedDescription)
         }
     }

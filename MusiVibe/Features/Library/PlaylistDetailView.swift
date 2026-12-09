@@ -7,6 +7,7 @@ struct PlaylistDetailView: View {
     @Bindable var viewModel: LibraryViewModel
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.editMode) private var editMode
     @State private var activeSheet: DetailSheet?
     @State private var isShowingDeleteConfirmation = false
 
@@ -130,14 +131,21 @@ struct PlaylistDetailView: View {
         }
         .navigationTitle(detail?.name ?? "")
         .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            if !tracks.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    EditButton()
-                }
+        .onChange(of: detail?.tracks.isEmpty ?? true) { _, isEmpty in
+            if isEmpty {
+                editMode?.wrappedValue = .inactive
             }
-
+        }
+        .toolbar {
             if let detail {
+                if !tracks.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        EditButton()
+                    }
+
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                }
+
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
@@ -160,7 +168,7 @@ struct PlaylistDetailView: View {
                     } label: {
                         Label(
                             LocalizedStringKey("action.more"),
-                            systemImage: "ellipsis.circle"
+                            systemImage: "ellipsis"
                         )
                     }
                 }

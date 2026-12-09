@@ -295,6 +295,10 @@ struct FavoritesListView: View {
         }
         .navigationTitle(LocalizedStringKey("library.favorites.title"))
         .navigationBarTitleDisplayMode(.large)
+        .searchable(
+            text: $viewModel.filterText,
+            prompt: LocalizedStringKey("library.filter.prompt")
+        )
         .sheet(item: $trackForPlaylist) { track in
             AddToPlaylistSheet(track: track, viewModel: viewModel)
         }
@@ -380,8 +384,12 @@ struct ListeningHistoryView: View {
         }
         .navigationTitle(LocalizedStringKey("library.history.title"))
         .navigationBarTitleDisplayMode(.large)
+        .searchable(
+            text: $viewModel.filterText,
+            prompt: LocalizedStringKey("library.filter.prompt")
+        )
         .toolbar {
-            if !viewModel.listeningHistory.isEmpty {
+            if !viewModel.isFiltering && !viewModel.listeningHistory.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         isShowingClearConfirmation = true
@@ -429,7 +437,7 @@ struct LibraryErrorBannerRow: View {
             } else {
                 HStack(spacing: AppMetrics.bezelControlPadding) {
                     messageContent
-                    Spacer(minLength: AppMetrics.bezelControlPadding)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     dismissButton(alignment: .trailing)
                 }
             }
@@ -511,8 +519,7 @@ private struct LibraryCollectionRow: View {
                         .font(AppTypography.rowTitle)
                         .foregroundStyle(AppColors.labelPrimary)
                         .multilineTextAlignment(.leading)
-
-                    Spacer(minLength: AppMetrics.bezelControlPadding)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                     Text(count, format: .number)
                         .font(AppTypography.metadataMonospaced)
@@ -573,8 +580,7 @@ private struct PlaylistSummaryRow: View {
                             .font(AppTypography.metadataMonospaced)
                             .foregroundStyle(AppColors.labelSecondary)
                     }
-
-                    Spacer(minLength: 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(minHeight: AppMetrics.minTouchTarget)
             }
