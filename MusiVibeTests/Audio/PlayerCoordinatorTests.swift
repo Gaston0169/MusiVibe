@@ -1,0 +1,753 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import MusiVibe
+
+@Suite("PlayerCoordinatorTests")
+@MainActor
+struct PlayerCoordinatorTests {
+    // MARK: - Test Doubles
+
+    @MainActor
+    private final class MockPlaybackEngine: PlaybackEngine {
+        struct LoadCall: Equatable {
+            let track: Track
+            let autoPlay: Bool
+        }
+
+        let events: AsyncStream<PlaybackEngineEvent>
+        private let continuation: AsyncStream<PlaybackEngineEvent>.Continuation
+
+        var loadedTracks: [LoadCall] = []
+        var playCalls: Int = 0
+        var pauseCalls: Int = 0
+        var seekTimes: [TimeInterval] = []
+        var stopCalls: Int = 0
+        var emitIdleOnStop: Bool = true
+
+        init() {
+            let (stream, continuation) = AsyncStream.makeStream(of: PlaybackEngineEvent.self)
+            self.events = stream
+            self.continuation = continuation
+        }
+
+        deinit {
+            continuation.finish()
+        }
+
+        func load(_ track: Track, autoPlay: Bool) {
+            loadedTracks.append(LoadCall(track: track, autoPlay: autoPlay))
+        }
+
+        func play() {
+            playCalls += 1
+        }
+
+        func pause() {
+            pauseCalls += 1
+        }
+
+        func seek(to time: TimeInterval) {
+            seekTimes.append(time)
+        }
+
+        func stop() {
+            stopCalls += 1
+            if emitIdleOnStop {
+                continuation.yield(.stateChanged(.idle))
+            }
+        }
+
+        func emit(_ event: PlaybackEngineEvent) {
+            continuation.yield(event)
+        }
+    }
+
+    @MainActor
+    private final class MockAudioSessionManager: AudioSessionManaging {
+        let events: AsyncStream<AudioSessionEvent>
+        private let continuation: AsyncStream<AudioSessionEvent>.Continuation
+
+        private(set) var isActive: Bool = false
+        var activateCalls: Int = 0
+        var deactivateCalls: Int = 0
+
+        init() {
+            let (stream, continuation) = AsyncStream.makeStream(of: AudioSessionEvent.self)
+            self.events = stream
+            self.continuation = continuation
+        }
+
+        deinit {
+            continuation.finish()
+        }
+
+        func activateForPlayback() throws {
+            activateCalls += 1
+            isActive = true
+        }
+
+        func deactivate() {
+            deactivateCalls += 1
+            isActive = false
+        }
+
+        func emit(_ event: AudioSessionEvent) {
+            continuation.yield(event)
+        }
+    }
+
+    @MainActor
+    private final class MockNowPlayingController: NowPlayingControlling {
+        struct ActiveState: Equatable {
+            let isActive: Bool
+            let mode: NowPlayingMode
+        }
+
+        struct QueueAvailability: Equatable {
+            let hasNext: Bool
+            let hasPrevious: Bool
+        }
+
+        let commands: AsyncStream<RemotePlaybackCommand>
+        private let continuation: AsyncStream<RemotePlaybackCommand>.Continuation
+
+        var activeStates: [ActiveState] = []
+        var snapshots: [NowPlayingSnapshot?] = []
+        var availabilityUpdates: [QueueAvailability] = []
+        var clearCalls: Int = 0
+
+        var latestSnapshot: NowPlayingSnapshot? {
+            snapshots.last ?? nil
+        }
+
+        init() {
+            let (stream, continuation) = AsyncStream.makeStream(of: RemotePlaybackCommand.self)
+            self.commands = stream
+            self.continuation = continuation
+        }
+
+        deinit {
+            continuation.finish()
+        }
+
+        func setActive(_ active: Bool, mode: NowPlayingMode) {
+            activeStates.append(ActiveState(isActive: active, mode: mode))
+        }
+
+        func update(with snapshot: NowPlayingSnapshot?) {
+            snapshots.append(snapshot)
+        }
+
+        func updateQueueAvailability(hasNext: Bool, hasPrevious: Bool) {
+            availabilityUpdates.append(QueueAvailability(hasNext: hasNext, hasPrevious: hasPrevious))
+        }
+
+        func clear() {
+            clearCalls += 1
+        }
+
+        func emit(_ command: RemotePlaybackCommand) {
+            continuation.yield(command)
+        }
+    }
+
+    private struct Harness {
+        let coordinator: PlayerCoordinator
+        let youTube: MockPlaybackEngine
+        let directAudio: MockPlaybackEngine
+        let audioSession: MockAudioSessionManager
+        let nowPlaying: MockNowPlayingController
+        let repository: SwiftDataLibraryRepository
+        let modelContainer: ModelContainer
+    }
+
+    // MARK: - Helpers
+
+    private func makeHarness(
+        onHistoryUpdated: (@MainActor () -> Void)? = nil
+    ) throws -> Harness {
+        let container = try ModelContainerFactory.makeInMemory()
+        let repository = SwiftDataLibraryRepository(modelContext: container.mainContext)
+        let youTube = MockPlaybackEngine()
+        let directAudio = MockPlaybackEngine()
+        let audioSession = MockAudioSessionManager()
+        let nowPlaying = MockNowPlayingController()
+        let coordinator = PlayerCoordinator(
+            youTubeEngine: youTube,
+            directAudioEngine: directAudio,
+            audioSessionManager: audioSession,
+            nowPlayingController: nowPlaying,
+            libraryRepository: repository,
+            onListeningHistoryUpdated: onHistoryUpdated
+        )
+        return Harness(
+            coordinator: coordinator,
+            youTube: youTube,
+            directAudio: directAudio,
+            audioSession: audioSession,
+            nowPlaying: nowPlaying,
+            repository: repository,
+            modelContainer: container
+        )
+    }
+
+    private static func makeYouTubeTrack(
+        id: String,
+        videoID: String,
+        title: String? = nil,
+        artist: String = "Test Artist",
+        duration: TimeInterval? = 180
+    ) -> Track {
+        Track(
+            id: id,
+            title: title ?? "Track \(id)",
+            artistName: artist,
+            durationSeconds: duration,
+            source: .youTube(videoID: videoID)
+        )
+    }
+
+    private static func makeDirectAudioTrack(
+        id: String,
+        title: String? = nil,
+        duration: TimeInterval? = 210
+    ) throws -> Track {
+        let url = try #require(URL(string: "https://cdn.example.com/\(id).mp3"))
+        return Track(
+            id: id,
+            title: title ?? "Audio \(id)",
+            artistName: "Audio Artist",
+            durationSeconds: duration,
+            source: .directAudio(url: url)
+        )
+    }
+
+    private func settle(
+        maxYields: Int = 200,
+        until condition: () -> Bool
+    ) async {
+        for _ in 0..<maxYields {
+            if condition() {
+                return
+            }
+            await Task.yield()
+        }
+    }
+
+    private func drainMainActor(cycles: Int = 25) async {
+        for _ in 0..<cycles {
+            await Task.yield()
+        }
+    }
+
+    // MARK: - 1. Dual-Engine Routing & Stale-Event Isolation
+
+    @Test func dualEngineRoutingSwitchesCleanlyAndIgnoresStaleEvents() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        let ytTrack = Self.makeYouTubeTrack(id: "yt-1", videoID: "abc12345678")
+        let audioTrack = try Self.makeDirectAudioTrack(id: "audio-1")
+
+        // Play YouTube track first
+        harness.coordinator.play(tracks: [ytTrack, audioTrack], startingAt: 0)
+        #expect(harness.coordinator.currentTrack == ytTrack)
+        #expect(harness.coordinator.playbackState == .loading)
+        #expect(harness.youTube.loadedTracks == [.init(track: ytTrack, autoPlay: true)])
+        #expect(harness.directAudio.loadedTracks.isEmpty)
+        #expect(harness.audioSession.activateCalls == 1)
+        #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .coordinatedWebView))
+
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+        #expect(harness.coordinator.isPlaying)
+
+        // Switch to direct audio track: YouTube engine must stop first
+        harness.coordinator.skipToNext()
+        #expect(harness.coordinator.currentTrack == audioTrack)
+        #expect(harness.coordinator.playbackState == .loading)
+        #expect(harness.youTube.stopCalls == 1)
+        #expect(harness.directAudio.loadedTracks == [.init(track: audioTrack, autoPlay: true)])
+        #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .fullControl))
+
+        // Emit stale events from inactive YouTube engine — all must be ignored
+        harness.youTube.emit(.stateChanged(.playing))
+        harness.youTube.emit(.stateChanged(.failed(.mediaUnavailable)))
+        harness.youTube.emit(.progress(currentTime: 99, duration: 999))
+        harness.youTube.emit(.trackEnded)
+        await drainMainActor()
+
+        #expect(harness.coordinator.currentTrack == audioTrack)
+        #expect(harness.coordinator.playbackState == .loading)
+        #expect(harness.coordinator.currentTime == 0)
+        #expect(harness.coordinator.inlineNotice == nil)
+
+        // Active directAudio engine events are applied
+        harness.directAudio.emit(.stateChanged(.playing))
+        harness.directAudio.emit(.progress(currentTime: 15, duration: 240))
+        await settle { harness.coordinator.isPlaying && harness.coordinator.currentTime == 15 }
+        #expect(harness.coordinator.duration == 240)
+
+        // Switch back to YouTube track: directAudio engine must stop first
+        harness.coordinator.play(ytTrack)
+        #expect(harness.directAudio.stopCalls == 1)
+        #expect(harness.coordinator.currentTrack == ytTrack)
+        #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .coordinatedWebView))
+
+        harness.directAudio.emit(.stateChanged(.failed(.networkUnavailable)))
+        await drainMainActor()
+        #expect(harness.coordinator.playbackState == .loading)
+        #expect(harness.coordinator.inlineNotice == nil)
+    }
+
+    // MARK: - 2. Audio Session Interruptions
+
+    @Test func audioSessionInterruptionsPauseAndResumeConditionally() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        let track = Self.makeYouTubeTrack(id: "yt-int", videoID: "int12345678")
+        harness.coordinator.play(track)
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+
+        // Case 1: Playing -> interruptionBegan -> interruptionEnded(shouldResume: true) -> resumes
+        harness.audioSession.emit(.interruptionBegan)
+        await settle { harness.youTube.pauseCalls == 1 }
+        harness.youTube.emit(.stateChanged(.paused))
+        await settle { harness.coordinator.playbackState == .paused }
+
+        harness.audioSession.emit(.interruptionEnded(shouldResume: true))
+        await settle { harness.youTube.playCalls == 1 }
+        #expect(harness.youTube.playCalls == 1)
+
+        // Simulate resumed state
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+
+        // Case 2: Playing -> interruptionBegan -> interruptionEnded(shouldResume: false) -> stays paused
+        harness.audioSession.emit(.interruptionBegan)
+        await settle { harness.youTube.pauseCalls == 2 }
+        harness.youTube.emit(.stateChanged(.paused))
+        await settle { harness.coordinator.playbackState == .paused }
+
+        harness.audioSession.emit(.interruptionEnded(shouldResume: false))
+        await drainMainActor()
+        #expect(harness.youTube.playCalls == 1)
+
+        // Case 3: Already paused BEFORE interruption -> interruptionEnded(shouldResume: true) -> does NOT resume
+        harness.audioSession.emit(.interruptionBegan)
+        await drainMainActor()
+        #expect(harness.youTube.pauseCalls == 2)
+
+        harness.audioSession.emit(.interruptionEnded(shouldResume: true))
+        await drainMainActor()
+        #expect(harness.youTube.playCalls == 1)
+    }
+
+    // MARK: - 3. Headphone Disconnect & Route Changes
+
+    @Test func routeChangesPauseOnOldDeviceUnavailableAndIgnoreNewDevice() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        let track = try Self.makeDirectAudioTrack(id: "audio-route")
+        harness.coordinator.play(track)
+        harness.directAudio.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+
+        // Connecting headphones keeps playback uninterrupted
+        harness.audioSession.emit(.routeChanged(.newDeviceAvailable))
+        harness.audioSession.emit(.routeChanged(.other))
+        await drainMainActor()
+        #expect(harness.directAudio.pauseCalls == 0)
+
+        // Disconnecting headphones pauses immediately
+        harness.audioSession.emit(.routeChanged(.oldDeviceUnavailable))
+        await settle { harness.directAudio.pauseCalls == 1 }
+        #expect(harness.directAudio.pauseCalls == 1)
+
+        // Also pauses if disconnecting while loading
+        harness.directAudio.emit(.stateChanged(.loading))
+        await settle { harness.coordinator.isLoading }
+        harness.audioSession.emit(.routeChanged(.oldDeviceUnavailable))
+        await settle { harness.directAudio.pauseCalls == 2 }
+        #expect(harness.directAudio.pauseCalls == 2)
+    }
+
+    // MARK: - 4. Remote Commands & NowPlaying Sync
+
+    @Test func remoteCommandsDrivePlaybackAndSyncNowPlayingSnapshot() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        let t1 = try Self.makeDirectAudioTrack(id: "audio-1", title: "First Song", duration: 200)
+        let t2 = try Self.makeDirectAudioTrack(id: "audio-2", title: "Second Song", duration: 180)
+        harness.coordinator.play(tracks: [t1, t2], startingAt: 0)
+        harness.directAudio.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+
+        // .pause
+        harness.nowPlaying.emit(.pause)
+        await settle { harness.directAudio.pauseCalls == 1 }
+        harness.directAudio.emit(.stateChanged(.paused))
+        await settle { harness.coordinator.playbackState == .paused }
+        #expect(harness.nowPlaying.latestSnapshot?.playbackRate == 0.0)
+
+        // .play
+        harness.nowPlaying.emit(.play)
+        await settle { harness.directAudio.playCalls == 1 }
+        harness.directAudio.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+        #expect(harness.nowPlaying.latestSnapshot?.playbackRate == 1.0)
+
+        // .togglePlayPause -> pauses while playing, plays while paused
+        harness.nowPlaying.emit(.togglePlayPause)
+        await settle { harness.directAudio.pauseCalls == 2 }
+        harness.directAudio.emit(.stateChanged(.paused))
+        await settle { harness.coordinator.playbackState == .paused }
+
+        harness.nowPlaying.emit(.togglePlayPause)
+        await settle { harness.directAudio.playCalls == 2 }
+        harness.directAudio.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+
+        // .changePlaybackPosition
+        harness.nowPlaying.emit(.changePlaybackPosition(42))
+        await settle { harness.coordinator.currentTime == 42 }
+        #expect(harness.directAudio.seekTimes.last == 42)
+        #expect(harness.nowPlaying.latestSnapshot?.elapsedTime == 42)
+
+        // .nextTrack
+        harness.nowPlaying.emit(.nextTrack)
+        await settle { harness.coordinator.currentTrack == t2 }
+        #expect(harness.nowPlaying.latestSnapshot?.title == "Second Song")
+
+        // .previousTrack when currentTime > 3s restarts current track at 0
+        harness.directAudio.emit(.progress(currentTime: 10, duration: 180))
+        await settle { harness.coordinator.currentTime == 10 }
+        harness.nowPlaying.emit(.previousTrack)
+        await settle { harness.coordinator.currentTime == 0 }
+        #expect(harness.coordinator.currentTrack == t2)
+        #expect(harness.directAudio.seekTimes.last == 0)
+
+        // .previousTrack when currentTime <= 3s goes back to t1
+        harness.nowPlaying.emit(.previousTrack)
+        await settle { harness.coordinator.currentTrack == t1 }
+        #expect(harness.coordinator.currentTrack == t1)
+    }
+
+    // MARK: - 5. Error 101/150 (.notEmbeddable) Auto-Skip & Notice
+
+    @Test func notEmbeddableAutoSkipsToPlayableTrackAndPreservesYouTubeNotice() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        let badTrack = Self.makeYouTubeTrack(id: "bad-1", videoID: "badVideo001", title: "Blocked Track")
+        let goodTrack = Self.makeYouTubeTrack(id: "good-2", videoID: "goodVideo02", title: "Playable Track")
+
+        harness.coordinator.play(tracks: [badTrack, goodTrack], startingAt: 0)
+        #expect(harness.coordinator.currentTrack == badTrack)
+
+        harness.youTube.emit(.stateChanged(.failed(.notEmbeddable(videoID: "badVideo001"))))
+        await settle { harness.coordinator.currentTrack == goodTrack }
+
+        #expect(harness.youTube.loadedTracks.map(\.track) == [badTrack, goodTrack])
+        let notice = try #require(harness.coordinator.inlineNotice)
+        let expectedURL = try #require(URL(string: "https://www.youtube.com/watch?v=badVideo001"))
+        #expect(notice.messageKey == "player.error.not_embeddable")
+        #expect(notice.fallbackYouTubeURL == expectedURL)
+        #expect(notice.failedTrackTitle == "Blocked Track")
+
+        // Entering .playing preserves notice until user dismisses or starts another action
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+        #expect(harness.coordinator.inlineNotice == notice)
+
+        harness.coordinator.dismissNotice()
+        #expect(harness.coordinator.inlineNotice == nil)
+    }
+
+    @Test func nonEmbeddableUnrelatedErrorDoesNotAutoSkip() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        let t1 = Self.makeYouTubeTrack(id: "yt-1", videoID: "vid00000001", title: "Removed Track")
+        let t2 = Self.makeYouTubeTrack(id: "yt-2", videoID: "vid00000002", title: "Next Track")
+
+        harness.coordinator.play(tracks: [t1, t2], startingAt: 0)
+        harness.youTube.emit(.stateChanged(.failed(.mediaUnavailable)))
+        await settle { harness.coordinator.playbackState == .failed(.mediaUnavailable) }
+
+        #expect(harness.coordinator.currentTrack == t1)
+        #expect(harness.youTube.loadedTracks.count == 1)
+        #expect(harness.coordinator.inlineNotice?.messageKey == "player.error.media_unavailable")
+        #expect(harness.coordinator.inlineNotice?.fallbackYouTubeURL == nil)
+    }
+
+    // MARK: - 6. Anti-Loop Guard When All Tracks Fail (.off, .all, .one)
+
+    @Test func notEmbeddableAntiLoopGuardStopsCleanlyUnderAllRepeatModes() async throws {
+        let bad1 = Self.makeYouTubeTrack(id: "bad-1", videoID: "badVideo001", title: "Bad One")
+        let bad2 = Self.makeYouTubeTrack(id: "bad-2", videoID: "badVideo002", title: "Bad Two")
+
+        for mode in RepeatMode.allCases {
+            let harness = try makeHarness()
+            defer { harness.coordinator.tearDown() }
+
+            while harness.coordinator.repeatMode != mode {
+                harness.coordinator.cycleRepeatMode()
+            }
+            #expect(harness.coordinator.repeatMode == mode)
+
+            harness.coordinator.play(tracks: [bad1, bad2], startingAt: 0)
+            #expect(harness.coordinator.currentTrack == bad1)
+
+            // First track fails -> skips to bad2
+            harness.youTube.emit(.stateChanged(.failed(.notEmbeddable(videoID: "badVideo001"))))
+            await settle { harness.coordinator.currentTrack == bad2 }
+            #expect(harness.youTube.loadedTracks.count == 2)
+
+            // Second track fails -> must stop skipping cleanly without looping back to bad1
+            harness.youTube.emit(.stateChanged(.failed(.notEmbeddable(videoID: "badVideo002"))))
+            await settle {
+                harness.coordinator.playbackState == .failed(.notEmbeddable(videoID: "badVideo002"))
+            }
+            await drainMainActor()
+
+            #expect(harness.coordinator.currentTrack == bad2)
+            #expect(harness.youTube.loadedTracks.count == 2)
+            #expect(harness.coordinator.playbackState == .failed(.notEmbeddable(videoID: "badVideo002")))
+            let expectedFallbackURL = try #require(URL(string: "https://www.youtube.com/watch?v=badVideo002"))
+            #expect(harness.coordinator.inlineNotice?.messageKey == "player.error.not_embeddable")
+            #expect(harness.coordinator.inlineNotice?.fallbackYouTubeURL == expectedFallbackURL)
+        }
+    }
+
+    @Test func notEmbeddableAntiLoopGuardHandlesSingleTrackUnderRepeatAll() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        harness.coordinator.cycleRepeatMode()
+        #expect(harness.coordinator.repeatMode == .all)
+
+        let onlyBad = Self.makeYouTubeTrack(id: "bad-only", videoID: "badOnly0001", title: "Only Track")
+        harness.coordinator.play(onlyBad)
+
+        harness.youTube.emit(.stateChanged(.failed(.notEmbeddable(videoID: "badOnly0001"))))
+        await settle {
+            harness.coordinator.playbackState == .failed(.notEmbeddable(videoID: "badOnly0001"))
+        }
+        await drainMainActor()
+
+        let expectedOnlyURL = try #require(URL(string: "https://www.youtube.com/watch?v=badOnly0001"))
+        #expect(harness.youTube.loadedTracks.count == 1)
+        #expect(harness.coordinator.currentTrack == onlyBad)
+        #expect(harness.coordinator.inlineNotice?.fallbackYouTubeURL == expectedOnlyURL)
+    }
+
+    // MARK: - 7. Listening History Recording
+
+    @MainActor
+    private final class CallbackCounter {
+        var count: Int = 0
+    }
+
+    @Test func enteringPlayingRecordsListeningHistoryOncePerSession() async throws {
+        let counter = CallbackCounter()
+        let harness = try makeHarness(onHistoryUpdated: {
+            counter.count += 1
+        })
+        defer { harness.coordinator.tearDown() }
+
+        let t1 = Self.makeYouTubeTrack(id: "hist-1", videoID: "histVid0001", title: "History Song 1")
+        let t2 = Self.makeYouTubeTrack(id: "hist-2", videoID: "histVid0002", title: "History Song 2")
+
+        harness.coordinator.play(tracks: [t1, t2], startingAt: 0)
+        // Still loading — nothing recorded yet
+        #expect(try harness.repository.fetchListeningHistory().isEmpty)
+        #expect(counter.count == 0)
+
+        // Enters .playing -> recorded once
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { counter.count == 1 }
+        var history = try harness.repository.fetchListeningHistory()
+        #expect(history.count == 1)
+        #expect(history.first?.track.id == t1.id)
+        #expect(history.first?.playCount == 1)
+
+        // Progress updates and pause -> resume must NOT double-increment playCount
+        harness.youTube.emit(.progress(currentTime: 25, duration: 180))
+        harness.youTube.emit(.stateChanged(.paused))
+        await settle { harness.coordinator.playbackState == .paused }
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+        await drainMainActor()
+
+        history = try harness.repository.fetchListeningHistory()
+        #expect(history.count == 1)
+        #expect(history.first?.playCount == 1)
+        #expect(counter.count == 1)
+
+        // Advancing to t2 and entering .playing records t2
+        harness.coordinator.skipToNext()
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { counter.count == 2 }
+
+        history = try harness.repository.fetchListeningHistory()
+        #expect(history.count == 2)
+        #expect(Set(history.map(\.track.id)) == [t1.id, t2.id])
+    }
+
+    // MARK: - 8. trackEnded Repeat Semantics
+
+    @Test func trackEndedRespectsRepeatOffOneAndAll() async throws {
+        let t1 = Self.makeYouTubeTrack(id: "rep-1", videoID: "repVid00001", duration: 120)
+        let t2 = Self.makeYouTubeTrack(id: "rep-2", videoID: "repVid00002", duration: 150)
+
+        // Repeat .off: advances t1 -> t2, then stops at duration on t2 end
+        do {
+            let harness = try makeHarness()
+            defer { harness.coordinator.tearDown() }
+
+            harness.coordinator.play(tracks: [t1, t2], startingAt: 0)
+            harness.youTube.emit(.trackEnded)
+            await settle { harness.coordinator.currentTrack == t2 }
+            #expect(harness.coordinator.currentTrack == t2)
+
+            harness.youTube.emit(.trackEnded)
+            await settle { harness.coordinator.playbackState == .paused }
+            #expect(harness.coordinator.currentTrack == t2)
+            #expect(harness.coordinator.currentTime == 150)
+        }
+
+        // Repeat .one: replays t1 on trackEnded
+        do {
+            let harness = try makeHarness()
+            defer { harness.coordinator.tearDown() }
+
+            harness.coordinator.cycleRepeatMode() // .all
+            harness.coordinator.cycleRepeatMode() // .one
+            #expect(harness.coordinator.repeatMode == .one)
+
+            harness.coordinator.play(tracks: [t1, t2], startingAt: 0)
+            harness.youTube.emit(.trackEnded)
+            await settle { harness.youTube.loadedTracks.count == 2 }
+            #expect(harness.coordinator.currentTrack == t1)
+            #expect(harness.youTube.loadedTracks.map(\.track) == [t1, t1])
+        }
+
+        // Repeat .all: wraps from last track back to index 0
+        do {
+            let harness = try makeHarness()
+            defer { harness.coordinator.tearDown() }
+
+            harness.coordinator.cycleRepeatMode() // .all
+            #expect(harness.coordinator.repeatMode == .all)
+
+            harness.coordinator.play(tracks: [t1, t2], startingAt: 1)
+            #expect(harness.coordinator.currentTrack == t2)
+
+            harness.youTube.emit(.trackEnded)
+            await settle { harness.coordinator.currentTrack == t1 }
+            #expect(harness.coordinator.currentTrack == t1)
+        }
+    }
+
+    // MARK: - 9. stop(), Queue Operations & PiP State
+
+    @Test func stopResetsAllStateAndTearsDownSystemIntegrations() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        let t1 = Self.makeYouTubeTrack(id: "stop-1", videoID: "stopVid0001")
+        let t2 = Self.makeYouTubeTrack(id: "stop-2", videoID: "stopVid0002")
+
+        harness.coordinator.play(tracks: [t1, t2], startingAt: 0)
+        harness.coordinator.isPlayerExpanded = true
+        harness.youTube.emit(.stateChanged(.playing))
+        harness.youTube.emit(.pictureInPictureChanged(true))
+        await settle { harness.coordinator.isPlaying && harness.coordinator.isPictureInPictureActive }
+
+        harness.coordinator.stop()
+
+        #expect(harness.youTube.stopCalls == 1)
+        #expect(harness.directAudio.stopCalls == 1)
+        #expect(harness.nowPlaying.clearCalls == 1)
+        #expect(harness.audioSession.deactivateCalls == 1)
+        #expect(harness.coordinator.currentTrack == nil)
+        #expect(harness.coordinator.hasActiveSession == false)
+        #expect(harness.coordinator.playbackState == .idle)
+        #expect(harness.coordinator.currentTime == 0)
+        #expect(harness.coordinator.duration == nil)
+        #expect(harness.coordinator.isPictureInPictureActive == false)
+        #expect(harness.coordinator.isPlayerExpanded == false)
+        #expect(harness.coordinator.inlineNotice == nil)
+        #expect(harness.coordinator.upNextTracks.isEmpty)
+    }
+
+    @Test func queueMutationsUpdateUpNextAndNowPlayingAvailability() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        let t1 = Self.makeYouTubeTrack(id: "q-1", videoID: "queueVid001")
+        let t2 = Self.makeYouTubeTrack(id: "q-2", videoID: "queueVid002")
+        let t3 = Self.makeYouTubeTrack(id: "q-3", videoID: "queueVid003")
+
+        // insertNext on empty queue starts playback immediately
+        harness.coordinator.insertNext(t1)
+        #expect(harness.coordinator.currentTrack == t1)
+        #expect(harness.youTube.loadedTracks.count == 1)
+
+        harness.coordinator.appendToQueue(t3)
+        harness.coordinator.insertNext(t2)
+        #expect(harness.coordinator.upNextTracks == [t2, t3])
+        #expect(harness.nowPlaying.availabilityUpdates.last == .init(hasNext: true, hasPrevious: false))
+
+        harness.coordinator.moveUpNext(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        #expect(harness.coordinator.upNextTracks == [t3, t2])
+
+        harness.coordinator.removeFromUpNext(at: 0)
+        #expect(harness.coordinator.upNextTracks == [t2])
+
+        harness.coordinator.jumpToUpNext(at: 0)
+        #expect(harness.coordinator.currentTrack == t2)
+        #expect(harness.coordinator.upNextTracks.isEmpty)
+
+        harness.coordinator.toggleShuffle()
+        #expect(harness.coordinator.isShuffled == true)
+    }
+
+    // MARK: - 10. Deallocation Without Retain Cycles
+
+    @Test func coordinatorDeallocatesWithoutRetainCycles() async throws {
+        let container = try ModelContainerFactory.makeInMemory()
+        let repository = SwiftDataLibraryRepository(modelContext: container.mainContext)
+        let youTube = MockPlaybackEngine()
+        let directAudio = MockPlaybackEngine()
+        let audioSession = MockAudioSessionManager()
+        let nowPlaying = MockNowPlayingController()
+
+        weak var weakCoordinator: PlayerCoordinator?
+        do {
+            let coordinator = PlayerCoordinator(
+                youTubeEngine: youTube,
+                directAudioEngine: directAudio,
+                audioSessionManager: audioSession,
+                nowPlayingController: nowPlaying,
+                libraryRepository: repository
+            )
+            weakCoordinator = coordinator
+
+            let track = Self.makeYouTubeTrack(id: "deinit-1", videoID: "deinitVid01")
+            coordinator.play(track)
+            youTube.emit(.stateChanged(.playing))
+            await settle { coordinator.isPlaying }
+            #expect(coordinator.isPlaying)
+        }
+
+        await settle { weakCoordinator == nil }
+        #expect(weakCoordinator == nil)
+    }
+}

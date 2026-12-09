@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import SwiftUI
 import Testing
 @testable import MusiVibe
@@ -129,6 +130,158 @@ struct AppContainerTests {
         #expect(persisted.map(\.id) == [created.id])
         #expect(persisted.first?.name == "Morning Mix")
     }
+
+    @MainActor
+    @Test func appContainerWiresDefaultPlayerCoordinatorWithPersistentYouTubeWebView() {
+        let authorizer = SecretsConfigAuthorizer(
+            infoDictionary: ["YOUTUBE_API_KEY": "TEST_YOUTUBE_API_KEY_VALUE"],
+            bundleIdentifier: "com.musivibe.ios"
+        )
+        let container = AppContainer(authorizer: authorizer)
+        defer { container.playerCoordinator.tearDown() }
+
+        #expect(container.playerCoordinator.youTubeWebView != nil)
+        #expect(container.playerCoordinator.playbackState == .idle)
+        #expect(container.playerCoordinator.hasActiveSession == false)
+    }
+
+    @MainActor
+    @Test func appContainerSupportsInjectedPlayerCoordinatorAndSyncsListeningHistory() async throws {
+        let authorizer = SecretsConfigAuthorizer(
+            infoDictionary: ["YOUTUBE_API_KEY": "TEST_YOUTUBE_API_KEY_VALUE"],
+            bundleIdentifier: "com.musivibe.ios"
+        )
+        let modelContainer = try ModelContainerFactory.makeInMemory()
+        let repository = SwiftDataLibraryRepository(modelContext: modelContainer.mainContext)
+        let mockYouTube = AppContainerMockPlaybackEngine()
+        let mockDirectAudio = AppContainerMockPlaybackEngine()
+        let mockSession = AppContainerMockAudioSessionManager()
+        let mockNowPlaying = AppContainerMockNowPlayingController()
+
+        let reloadHook = AppContainerHistoryReloadHook()
+        let injectedCoordinator = PlayerCoordinator(
+            youTubeEngine: mockYouTube,
+            directAudioEngine: mockDirectAudio,
+            audioSessionManager: mockSession,
+            nowPlayingController: mockNowPlaying,
+            libraryRepository: repository,
+            onListeningHistoryUpdated: {
+                reloadHook.action?()
+            }
+        )
+        defer { injectedCoordinator.tearDown() }
+
+        let container = AppContainer(
+            authorizer: authorizer,
+            modelContainer: modelContainer,
+            libraryRepository: repository,
+            playerCoordinator: injectedCoordinator
+        )
+        reloadHook.action = { [weak container] in
+            container?.libraryViewModel.load()
+        }
+
+        #expect(container.playerCoordinator === injectedCoordinator)
+        #expect(container.playerCoordinator.youTubeWebView == nil)
+        #expect(container.libraryViewModel.listeningHistory.isEmpty)
+
+        let track = Track(
+            id: "app-container-track-1",
+            title: "Container Song",
+            artistName: "Container Artist",
+            source: .youTube(videoID: "appVid00001")
+        )
+        container.playerCoordinator.play(track)
+        mockYouTube.emit(.stateChanged(.playing))
+
+        for _ in 0..<200 {
+            if !container.libraryViewModel.listeningHistory.isEmpty {
+                break
+            }
+            await Task.yield()
+        }
+
+        #expect(container.playerCoordinator.isPlaying)
+        #expect(container.libraryViewModel.listeningHistory.map(\.track.id) == [track.id])
+        #expect(container.libraryViewModel.listeningHistory.first?.playCount == 1)
+    }
+}
+
+@MainActor
+private final class AppContainerHistoryReloadHook {
+    var action: (@MainActor () -> Void)?
+}
+
+@MainActor
+private final class AppContainerMockPlaybackEngine: PlaybackEngine {
+    let events: AsyncStream<PlaybackEngineEvent>
+    private let continuation: AsyncStream<PlaybackEngineEvent>.Continuation
+
+    init() {
+        let (stream, continuation) = AsyncStream.makeStream(of: PlaybackEngineEvent.self)
+        self.events = stream
+        self.continuation = continuation
+    }
+
+    deinit {
+        continuation.finish()
+    }
+
+    func load(_ track: Track, autoPlay: Bool) {}
+    func play() {}
+    func pause() {}
+    func seek(to time: TimeInterval) {}
+    func stop() {}
+
+    func emit(_ event: PlaybackEngineEvent) {
+        continuation.yield(event)
+    }
+}
+
+@MainActor
+private final class AppContainerMockAudioSessionManager: AudioSessionManaging {
+    let events: AsyncStream<AudioSessionEvent>
+    private let continuation: AsyncStream<AudioSessionEvent>.Continuation
+    private(set) var isActive: Bool = false
+
+    init() {
+        let (stream, continuation) = AsyncStream.makeStream(of: AudioSessionEvent.self)
+        self.events = stream
+        self.continuation = continuation
+    }
+
+    deinit {
+        continuation.finish()
+    }
+
+    func activateForPlayback() throws {
+        isActive = true
+    }
+
+    func deactivate() {
+        isActive = false
+    }
+}
+
+@MainActor
+private final class AppContainerMockNowPlayingController: NowPlayingControlling {
+    let commands: AsyncStream<RemotePlaybackCommand>
+    private let continuation: AsyncStream<RemotePlaybackCommand>.Continuation
+
+    init() {
+        let (stream, continuation) = AsyncStream.makeStream(of: RemotePlaybackCommand.self)
+        self.commands = stream
+        self.continuation = continuation
+    }
+
+    deinit {
+        continuation.finish()
+    }
+
+    func setActive(_ active: Bool, mode: NowPlayingMode) {}
+    func update(with snapshot: NowPlayingSnapshot?) {}
+    func updateQueueAvailability(hasNext: Bool, hasPrevious: Bool) {}
+    func clear() {}
 }
 
 private actor MockMusicCatalogService: MusicCatalogService {

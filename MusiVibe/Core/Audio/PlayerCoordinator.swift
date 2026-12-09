@@ -1,0 +1,517 @@
+import Foundation
+import Observation
+import WebKit
+
+/// Non-isolated RAII container cancelling event-listener tasks automatically on deallocation or teardown.
+private final class CancellableTaskBag {
+    private var tasks: [Task<Void, Never>] = []
+
+    deinit {
+        cancelAll()
+    }
+
+    func add(_ task: Task<Void, Never>) {
+        tasks.append(task)
+    }
+
+    func cancelAll() {
+        for task in tasks {
+            task.cancel()
+        }
+        tasks.removeAll()
+    }
+}
+
+/// Single source of truth for MusiVibe audio/video playback, queue orchestration,
+/// system session/Now Playing coordination, non-embeddable auto-skip, and history recording.
+@MainActor
+@Observable
+final class PlayerCoordinator {
+    private let youTubeEngine: any PlaybackEngine
+    private let directAudioEngine: any PlaybackEngine
+    private let audioSessionManager: any AudioSessionManaging
+    private let nowPlayingController: any NowPlayingControlling
+    private let libraryRepository: any LibraryRepositoryProtocol
+    private let onListeningHistoryUpdated: (@MainActor () -> Void)?
+
+    private(set) var currentTrack: Track? = nil
+    private(set) var playbackState: PlaybackState = .idle
+    private(set) var currentTime: TimeInterval = 0
+    private(set) var duration: TimeInterval? = nil
+    private(set) var queue: PlaybackQueueManager = PlaybackQueueManager()
+    private(set) var isPictureInPictureActive: Bool = false
+    var isPlayerExpanded: Bool = false
+    private(set) var inlineNotice: PlaybackNotice? = nil
+
+    private enum ActiveEngineKind: Equatable {
+        case youTube
+        case directAudio
+    }
+
+    @ObservationIgnored private var activeEngineKind: ActiveEngineKind? = nil
+    @ObservationIgnored private var wasPlayingBeforeInterruption: Bool = false
+    @ObservationIgnored private var skippedUnplayableTrackIDs: Set<String> = []
+    @ObservationIgnored private var recordedPlaySessionID: UUID? = nil
+    @ObservationIgnored private var currentPlaySessionID: UUID? = nil
+    @ObservationIgnored private let taskBag = CancellableTaskBag()
+
+    var isPlaying: Bool { playbackState == .playing }
+    var isLoading: Bool { playbackState == .loading }
+    var upNextTracks: [Track] { queue.upNextTracks }
+    var repeatMode: RepeatMode { queue.repeatMode }
+    var isShuffled: Bool { queue.isShuffled }
+    var hasActiveSession: Bool { currentTrack != nil }
+    var youTubeWebView: WKWebView? { (youTubeEngine as? YouTubePlayerEngine)?.webView }
+
+    init(
+        youTubeEngine: any PlaybackEngine,
+        directAudioEngine: any PlaybackEngine,
+        audioSessionManager: any AudioSessionManaging,
+        nowPlayingController: any NowPlayingControlling,
+        libraryRepository: any LibraryRepositoryProtocol,
+        onListeningHistoryUpdated: (@MainActor () -> Void)? = nil
+    ) {
+        self.youTubeEngine = youTubeEngine
+        self.directAudioEngine = directAudioEngine
+        self.audioSessionManager = audioSessionManager
+        self.nowPlayingController = nowPlayingController
+        self.libraryRepository = libraryRepository
+        self.onListeningHistoryUpdated = onListeningHistoryUpdated
+
+        startEventListeners()
+    }
+
+    // MARK: - Playback Controls
+
+    func play(tracks: [Track], startingAt index: Int = 0) {
+        skippedUnplayableTrackIDs.removeAll()
+        wasPlayingBeforeInterruption = false
+        inlineNotice = nil
+
+        if let track = queue.play(tracks: tracks, startingAt: index) {
+            startTrack(track, autoPlay: true)
+        } else {
+            stop()
+        }
+    }
+
+    func play(_ track: Track) {
+        play(tracks: [track], startingAt: 0)
+    }
+
+    func playOrResume() {
+        guard let track = currentTrack else { return }
+        try? audioSessionManager.activateForPlayback()
+
+        switch playbackState {
+        case .idle, .failed:
+            startTrack(track, autoPlay: true)
+        case .loading, .playing, .paused:
+            activeEngine?.play()
+        }
+    }
+
+    func pause() {
+        wasPlayingBeforeInterruption = false
+        activeEngine?.pause()
+    }
+
+    func togglePlayPause() {
+        if isPlaying {
+            pause()
+        } else {
+            playOrResume()
+        }
+    }
+
+    func seek(to time: TimeInterval) {
+        guard currentTrack != nil, time.isFinite else { return }
+        let clamped = AVPlayerAudioEngine.clampedSeekTime(time, duration: duration)
+        currentTime = clamped
+        activeEngine?.seek(to: clamped)
+        syncNowPlaying()
+    }
+
+    func skipToNext() {
+        skippedUnplayableTrackIDs.removeAll()
+        inlineNotice = nil
+
+        if let nextTrack = queue.advance(userInitiated: true) {
+            startTrack(nextTrack, autoPlay: true)
+        } else {
+            syncNowPlayingQueueAvailability()
+        }
+    }
+
+    func skipToPrevious() {
+        skippedUnplayableTrackIDs.removeAll()
+        inlineNotice = nil
+
+        switch queue.previous(currentTime: currentTime) {
+        case .none:
+            return
+        case .restartCurrent:
+            seek(to: 0)
+        case .playTrack(let track):
+            startTrack(track, autoPlay: true)
+        }
+    }
+
+    // MARK: - Queue Controls
+
+    func insertNext(_ track: Track) {
+        let wasEmpty = (currentTrack == nil)
+        queue.insertNext(track)
+        if wasEmpty {
+            skippedUnplayableTrackIDs.removeAll()
+            inlineNotice = nil
+            startTrack(track, autoPlay: true)
+        } else {
+            syncNowPlayingQueueAvailability()
+        }
+    }
+
+    func appendToQueue(_ track: Track) {
+        let wasEmpty = (currentTrack == nil)
+        queue.append(track)
+        if wasEmpty {
+            skippedUnplayableTrackIDs.removeAll()
+            inlineNotice = nil
+            startTrack(track, autoPlay: true)
+        } else {
+            syncNowPlayingQueueAvailability()
+        }
+    }
+
+    func moveUpNext(fromOffsets: IndexSet, toOffset: Int) {
+        queue.moveUpNext(fromOffsets: fromOffsets, toOffset: toOffset)
+        syncNowPlayingQueueAvailability()
+    }
+
+    func removeFromUpNext(at offset: Int) {
+        queue.removeFromUpNext(at: offset)
+        syncNowPlayingQueueAvailability()
+    }
+
+    func jumpToUpNext(at offset: Int) {
+        skippedUnplayableTrackIDs.removeAll()
+        inlineNotice = nil
+
+        if let track = queue.jumpToUpNext(at: offset) {
+            startTrack(track, autoPlay: true)
+        }
+    }
+
+    func toggleShuffle() {
+        queue.toggleShuffle()
+        syncNowPlayingQueueAvailability()
+    }
+
+    func cycleRepeatMode() {
+        queue.cycleRepeatMode()
+        syncNowPlayingQueueAvailability()
+    }
+
+    func dismissNotice() {
+        inlineNotice = nil
+    }
+
+    func stop() {
+        activeEngineKind = nil
+        youTubeEngine.stop()
+        directAudioEngine.stop()
+        currentTrack = nil
+        playbackState = .idle
+        currentTime = 0
+        duration = nil
+        isPictureInPictureActive = false
+        isPlayerExpanded = false
+        wasPlayingBeforeInterruption = false
+        skippedUnplayableTrackIDs.removeAll()
+        currentPlaySessionID = nil
+        recordedPlaySessionID = nil
+        inlineNotice = nil
+        queue.clear()
+        nowPlayingController.clear()
+        audioSessionManager.deactivate()
+    }
+
+    func tearDown() {
+        taskBag.cancelAll()
+    }
+
+    // MARK: - Private Routing & Event Handling
+
+    private var activeEngine: (any PlaybackEngine)? {
+        guard let activeEngineKind else { return nil }
+        return engine(for: activeEngineKind)
+    }
+
+    private func engine(for kind: ActiveEngineKind) -> any PlaybackEngine {
+        switch kind {
+        case .youTube:
+            return youTubeEngine
+        case .directAudio:
+            return directAudioEngine
+        }
+    }
+
+    private static func engineKind(for source: PlaybackSource) -> ActiveEngineKind {
+        switch source {
+        case .youTube:
+            return .youTube
+        case .directAudio:
+            return .directAudio
+        }
+    }
+
+    private static func nowPlayingMode(for kind: ActiveEngineKind) -> NowPlayingMode {
+        switch kind {
+        case .youTube:
+            return .coordinatedWebView
+        case .directAudio:
+            return .fullControl
+        }
+    }
+
+    private func startEventListeners() {
+        taskBag.add(Task { @MainActor [weak self] in
+            guard let stream = self?.youTubeEngine.events else { return }
+            for await event in stream {
+                guard !Task.isCancelled, let self else { break }
+                self.handleEngineEvent(event, from: .youTube)
+            }
+        })
+
+        taskBag.add(Task { @MainActor [weak self] in
+            guard let stream = self?.directAudioEngine.events else { return }
+            for await event in stream {
+                guard !Task.isCancelled, let self else { break }
+                self.handleEngineEvent(event, from: .directAudio)
+            }
+        })
+
+        taskBag.add(Task { @MainActor [weak self] in
+            guard let stream = self?.audioSessionManager.events else { return }
+            for await event in stream {
+                guard !Task.isCancelled, let self else { break }
+                self.handleAudioSessionEvent(event)
+            }
+        })
+
+        taskBag.add(Task { @MainActor [weak self] in
+            guard let stream = self?.nowPlayingController.commands else { return }
+            for await command in stream {
+                guard !Task.isCancelled, let self else { break }
+                self.handleRemoteCommand(command)
+            }
+        })
+    }
+
+    private func startTrack(_ track: Track, autoPlay: Bool) {
+        let targetKind = Self.engineKind(for: track.source)
+
+        if let previousKind = activeEngineKind, previousKind != targetKind {
+            // Update `activeEngineKind` before stopping the previous engine so any `.idle`
+            // event emitted by `stop()` is discarded as stale.
+            activeEngineKind = targetKind
+            engine(for: previousKind).stop()
+        } else {
+            activeEngineKind = targetKind
+        }
+
+        wasPlayingBeforeInterruption = false
+        currentTrack = track
+        currentTime = 0
+        duration = track.durationSeconds
+        playbackState = .loading
+        isPictureInPictureActive = false
+        currentPlaySessionID = UUID()
+        recordedPlaySessionID = nil
+
+        try? audioSessionManager.activateForPlayback()
+        nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: targetKind))
+        syncNowPlayingQueueAvailability()
+        syncNowPlaying()
+
+        engine(for: targetKind).load(track, autoPlay: autoPlay)
+    }
+
+    private func handleEngineEvent(_ event: PlaybackEngineEvent, from sourceKind: ActiveEngineKind) {
+        guard sourceKind == activeEngineKind else {
+            return
+        }
+
+        switch event {
+        case .stateChanged(let newState):
+            switch newState {
+            case .failed(let error):
+                if case .notEmbeddable(let videoID) = error {
+                    handleNotEmbeddable(videoID: videoID)
+                } else {
+                    playbackState = .failed(error)
+                    inlineNotice = PlaybackNotice(
+                        messageKey: error.messageKey,
+                        fallbackYouTubeURL: nil,
+                        failedTrackTitle: currentTrack?.title
+                    )
+                    syncNowPlaying()
+                }
+
+            case .playing:
+                playbackState = .playing
+                skippedUnplayableTrackIDs.removeAll()
+                recordCurrentTrackPlayIfNeeded()
+                syncNowPlaying()
+
+            case .paused, .loading, .idle:
+                playbackState = newState
+                syncNowPlaying()
+            }
+
+        case .progress(let time, let reportedDuration):
+            currentTime = time.isFinite ? max(0, time) : 0
+            if let reportedDuration, reportedDuration.isFinite, reportedDuration > 0 {
+                duration = reportedDuration
+            }
+            syncNowPlaying()
+
+        case .trackEnded:
+            if let nextTrack = queue.advance(userInitiated: false) {
+                startTrack(nextTrack, autoPlay: true)
+            } else {
+                playbackState = .paused
+                if let duration {
+                    currentTime = duration
+                }
+                syncNowPlaying()
+            }
+
+        case .pictureInPictureChanged(let active):
+            isPictureInPictureActive = active
+        }
+    }
+
+    private func handleNotEmbeddable(videoID: String) {
+        let failedTrack = currentTrack
+        let resolvedVideoID: String
+        if !videoID.isEmpty {
+            resolvedVideoID = videoID
+        } else if case .youTube(let sourceVideoID) = failedTrack?.source {
+            resolvedVideoID = sourceVideoID
+        } else {
+            resolvedVideoID = ""
+        }
+
+        let error = PlaybackError.notEmbeddable(videoID: resolvedVideoID)
+        inlineNotice = PlaybackNotice(
+            messageKey: error.messageKey,
+            fallbackYouTubeURL: YouTubeVideoIDValidator.watchURL(for: resolvedVideoID),
+            failedTrackTitle: failedTrack?.title
+        )
+
+        if let failedID = failedTrack?.id {
+            skippedUnplayableTrackIDs.insert(failedID)
+        }
+
+        let previousQueue = queue
+        var visitedIndices: Set<Int> = []
+        if let startIndex = queue.currentIndex {
+            visitedIndices.insert(startIndex)
+        }
+
+        while let candidate = queue.advance(userInitiated: true) {
+            if let index = queue.currentIndex, !visitedIndices.insert(index).inserted {
+                break
+            }
+            if !skippedUnplayableTrackIDs.contains(candidate.id) {
+                startTrack(candidate, autoPlay: true)
+                return
+            }
+        }
+
+        queue = previousQueue
+        playbackState = .failed(error)
+        syncNowPlaying()
+    }
+
+    private func handleAudioSessionEvent(_ event: AudioSessionEvent) {
+        switch event {
+        case .interruptionBegan:
+            wasPlayingBeforeInterruption = isPlaying
+            if isPlaying {
+                activeEngine?.pause()
+            }
+
+        case .interruptionEnded(let shouldResume):
+            let shouldAutoResume = wasPlayingBeforeInterruption && shouldResume
+            wasPlayingBeforeInterruption = false
+            if shouldAutoResume {
+                playOrResume()
+            }
+
+        case .routeChanged(.oldDeviceUnavailable):
+            wasPlayingBeforeInterruption = false
+            if isPlaying || isLoading {
+                activeEngine?.pause()
+            }
+
+        case .routeChanged(.newDeviceAvailable), .routeChanged(.other):
+            break
+        }
+    }
+
+    private func handleRemoteCommand(_ command: RemotePlaybackCommand) {
+        switch command {
+        case .play:
+            playOrResume()
+        case .pause:
+            pause()
+        case .togglePlayPause:
+            togglePlayPause()
+        case .nextTrack:
+            skipToNext()
+        case .previousTrack:
+            skipToPrevious()
+        case .changePlaybackPosition(let time):
+            seek(to: time)
+        }
+    }
+
+    private func recordCurrentTrackPlayIfNeeded() {
+        guard let track = currentTrack,
+              let sessionID = currentPlaySessionID,
+              recordedPlaySessionID != sessionID else {
+            return
+        }
+
+        recordedPlaySessionID = sessionID
+        if (try? libraryRepository.recordPlay(track)) != nil {
+            onListeningHistoryUpdated?()
+        }
+    }
+
+    private func syncNowPlaying() {
+        guard let track = currentTrack else {
+            nowPlayingController.update(with: nil)
+            return
+        }
+
+        let snapshot = NowPlayingSnapshot(
+            title: track.title,
+            artistName: track.artistName,
+            duration: duration ?? track.durationSeconds,
+            elapsedTime: currentTime,
+            playbackRate: isPlaying ? 1.0 : 0.0,
+            artworkURL: track.artworkURL
+        )
+        nowPlayingController.update(with: snapshot)
+    }
+
+    private func syncNowPlayingQueueAvailability() {
+        nowPlayingController.updateQueueAvailability(
+            hasNext: queue.hasNext,
+            hasPrevious: queue.hasPrevious
+        )
+    }
+}

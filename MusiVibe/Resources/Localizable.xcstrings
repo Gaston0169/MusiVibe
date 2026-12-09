@@ -129,6 +129,22 @@
         }
       }
     },
+    "action.open_on_youtube" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open on YouTube"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir sur YouTube"
+          }
+        }
+      }
+    },
     "action.open_search" : {
       "localizations" : {
         "en" : {
@@ -573,6 +589,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hip-Hop"
+          }
+        }
+      }
+    },
+    "player.error.invalid_source" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This audio source is not supported."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette source audio n'est pas prise en charge."
+          }
+        }
+      }
+    },
+    "player.error.media_unavailable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This track is no longer available on YouTube."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce morceau n'est plus disponible sur YouTube."
+          }
+        }
+      }
+    },
+    "player.error.network_unavailable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Network connection unavailable for playback."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connexion réseau indisponible pour la lecture."
+          }
+        }
+      }
+    },
+    "player.error.not_embeddable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This track cannot be played in the app. Skipping to the next track."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce morceau ne peut pas être lu dans l'app. Passage au morceau suivant."
+          }
+        }
+      }
+    },
+    "player.error.playback_failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to play this track right now."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de lire ce morceau pour le moment."
           }
         }
       }

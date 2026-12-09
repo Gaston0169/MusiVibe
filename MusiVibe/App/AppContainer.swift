@@ -1,7 +1,7 @@
 import Observation
 import SwiftData
 
-/// Root dependency container coordinating tab navigation, API configuration, catalog access, and local library state.
+/// Root dependency container coordinating tab navigation, API configuration, catalog access, local library, and playback state.
 @MainActor
 @Observable
 final class AppContainer {
@@ -11,6 +11,7 @@ final class AppContainer {
     let modelContainer: ModelContainer
     let libraryRepository: any LibraryRepositoryProtocol
     let libraryViewModel: LibraryViewModel
+    let playerCoordinator: PlayerCoordinator
 
     var isAPIKeyConfigured: Bool {
         authorizer.isConfigured
@@ -20,7 +21,8 @@ final class AppContainer {
         authorizer: any APIRequestAuthorizer,
         catalogService: (any MusicCatalogService)? = nil,
         modelContainer: ModelContainer? = nil,
-        libraryRepository: (any LibraryRepositoryProtocol)? = nil
+        libraryRepository: (any LibraryRepositoryProtocol)? = nil,
+        playerCoordinator: PlayerCoordinator? = nil
     ) {
         let resolvedContainer = modelContainer
             ?? (try? ModelContainerFactory.makeInMemory())
@@ -28,6 +30,16 @@ final class AppContainer {
         let resolvedRepository = libraryRepository
             ?? SwiftDataLibraryRepository(modelContext: resolvedContainer.mainContext)
         let resolvedLibraryViewModel = LibraryViewModel(repository: resolvedRepository)
+        let resolvedPlayerCoordinator = playerCoordinator ?? PlayerCoordinator(
+            youTubeEngine: YouTubePlayerEngine(),
+            directAudioEngine: AVPlayerAudioEngine(),
+            audioSessionManager: AudioSessionManager(),
+            nowPlayingController: NowPlayingController(),
+            libraryRepository: resolvedRepository,
+            onListeningHistoryUpdated: { [weak resolvedLibraryViewModel] in
+                resolvedLibraryViewModel?.load()
+            }
+        )
 
         self.authorizer = authorizer
         self.catalogService = catalogService ?? YouTubeAPIService(
@@ -36,6 +48,7 @@ final class AppContainer {
         self.modelContainer = resolvedContainer
         self.libraryRepository = resolvedRepository
         self.libraryViewModel = resolvedLibraryViewModel
+        self.playerCoordinator = resolvedPlayerCoordinator
         self.libraryViewModel.load()
     }
 
