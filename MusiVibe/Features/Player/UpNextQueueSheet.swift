@@ -106,12 +106,16 @@ struct UpNextQueueSheet: View {
                         EditButton()
                     }
 
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    if editMode != .active {
+                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    }
                 }
 
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(LocalizedStringKey("action.done")) {
-                        dismiss()
+                if editMode != .active {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(LocalizedStringKey("action.done")) {
+                            dismiss()
+                        }
                     }
                 }
             }

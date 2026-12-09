@@ -769,6 +769,22 @@
         }
       }
     },
+    "player.loading" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chargement"
+          }
+        }
+      }
+    },
     "player.mini.expand" : {
       "localizations" : {
         "en" : {

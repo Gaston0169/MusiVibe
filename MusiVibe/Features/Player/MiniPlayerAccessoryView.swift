@@ -17,7 +17,9 @@ struct MiniPlayerAccessoryView: View {
 
             HStack(spacing: 10) {
                 Button {
-                    onExpand()
+                    withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
+                        onExpand()
+                    }
                 } label: {
                     HStack(spacing: 10) {
                         ArtworkImageView(
@@ -59,6 +61,7 @@ struct MiniPlayerAccessoryView: View {
                             ProgressView()
                                 .controlSize(.small)
                                 .tint(AppColors.labelPrimary)
+                                .accessibilityHidden(true)
                         } else {
                             Image(systemName: coordinator.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.body.weight(.semibold))
@@ -72,9 +75,7 @@ struct MiniPlayerAccessoryView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(
-                    LocalizedStringKey(coordinator.isPlaying ? "player.pause" : "player.play")
-                )
+                .accessibilityLabel(playPauseAccessibilityKey)
 
                 if !isInline {
                     Button {
@@ -100,8 +101,15 @@ struct MiniPlayerAccessoryView: View {
             }
             .padding(.horizontal, 12)
             .offset(y: reduceMotion ? 0 : dragOffsetY)
-            .gesture(expandDragGesture)
+            .simultaneousGesture(expandDragGesture)
         }
+    }
+
+    private var playPauseAccessibilityKey: LocalizedStringKey {
+        if coordinator.isLoading {
+            return LocalizedStringKey("player.loading")
+        }
+        return LocalizedStringKey(coordinator.isPlaying ? "player.pause" : "player.play")
     }
 
     private var expandDragGesture: some Gesture {
