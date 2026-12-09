@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreFoundation
 import Foundation
 
 /// Main-actor contract for managing the app's `AVAudioSession` lifecycle and system audio events.
@@ -157,7 +158,14 @@ final class AudioSessionManager: AudioSessionManaging {
     }
 
     private nonisolated static func uintValue(from raw: Any?) -> UInt? {
-        guard let raw, !(raw is Bool) else { return nil }
+        guard let raw else { return nil }
+        if type(of: raw) == Bool.self {
+            return nil
+        }
+        if let number = raw as? NSNumber {
+            guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            return UInt(exactly: number)
+        }
         if let value = raw as? UInt {
             return value
         }

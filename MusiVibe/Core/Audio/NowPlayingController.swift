@@ -25,18 +25,18 @@ protocol NowPlayingPlatformAdapter: AnyObject {
     func tearDownRemoteCommands()
 }
 
+private struct RegisteredCommandTokens {
+    let play: Any
+    let pause: Any
+    let togglePlayPause: Any
+    let nextTrack: Any
+    let previousTrack: Any
+    let changePlaybackPosition: Any
+}
+
 /// System implementation driving `MPNowPlayingInfoCenter.default()` and `MPRemoteCommandCenter.shared()`.
 @MainActor
 final class SystemNowPlayingPlatformAdapter: NowPlayingPlatformAdapter {
-    private struct RegisteredCommandTokens {
-        let play: Any
-        let pause: Any
-        let togglePlayPause: Any
-        let nextTrack: Any
-        let previousTrack: Any
-        let changePlaybackPosition: Any
-    }
-
     private var registeredTokens: RegisteredCommandTokens?
 
     func setNowPlayingInfo(_ info: [String: Any]?) {
@@ -223,12 +223,17 @@ final class NowPlayingController: NowPlayingControlling {
     }
 
     private func applyRemoteCommandConfiguration() {
+        guard isActive else {
+            adapter.tearDownRemoteCommands()
+            return
+        }
+
         let continuation = self.continuation
         adapter.configureRemoteCommands(
-            isActive: isActive,
-            allowPositionScrubbing: isActive && allowPositionScrubbing,
-            hasNext: isActive && hasNext,
-            hasPrevious: isActive && hasPrevious
+            isActive: true,
+            allowPositionScrubbing: allowPositionScrubbing,
+            hasNext: hasNext,
+            hasPrevious: hasPrevious
         ) { command in
             continuation.yield(command)
         }

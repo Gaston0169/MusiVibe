@@ -95,11 +95,22 @@ struct AudioSessionAndNowPlayingTests {
         ])
         #expect(began == .interruptionBegan)
 
+        let beganNSNumber = AudioSessionManager.parseInterruption([
+            AVAudioSessionInterruptionTypeKey: NSNumber(value: 1)
+        ])
+        #expect(beganNSNumber == .interruptionBegan)
+
         let endedShouldResume = AudioSessionManager.parseInterruption([
-            AVAudioSessionInterruptionTypeKey: NSNumber(value: AVAudioSession.InterruptionType.ended.rawValue),
-            AVAudioSessionInterruptionOptionKey: NSNumber(value: AVAudioSession.InterruptionOptions.shouldResume.rawValue)
+            AVAudioSessionInterruptionTypeKey: NSNumber(value: 0),
+            AVAudioSessionInterruptionOptionKey: NSNumber(value: 1)
         ])
         #expect(endedShouldResume == .interruptionEnded(shouldResume: true))
+
+        let endedNoResumeNSNumber = AudioSessionManager.parseInterruption([
+            AVAudioSessionInterruptionTypeKey: NSNumber(value: 0),
+            AVAudioSessionInterruptionOptionKey: NSNumber(value: 0)
+        ])
+        #expect(endedNoResumeNSNumber == .interruptionEnded(shouldResume: false))
 
         let endedNoResume = AudioSessionManager.parseInterruption([
             AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue,
@@ -116,6 +127,9 @@ struct AudioSessionAndNowPlayingTests {
         #expect(AudioSessionManager.parseInterruption([:]) == nil)
         #expect(AudioSessionManager.parseInterruption([AVAudioSessionInterruptionTypeKey: "invalid"]) == nil)
         #expect(AudioSessionManager.parseInterruption([AVAudioSessionInterruptionTypeKey: true]) == nil)
+        #expect(AudioSessionManager.parseInterruption([AVAudioSessionInterruptionTypeKey: false]) == nil)
+        #expect(AudioSessionManager.parseInterruption([AVAudioSessionInterruptionTypeKey: NSNumber(value: true)]) == nil)
+        #expect(AudioSessionManager.parseInterruption([AVAudioSessionInterruptionTypeKey: NSNumber(value: false)]) == nil)
         #expect(AudioSessionManager.parseInterruption([AVAudioSessionInterruptionTypeKey: -1]) == nil)
         #expect(AudioSessionManager.parseInterruption([AVAudioSessionInterruptionTypeKey: UInt(9_999)]) == nil)
     }
@@ -127,9 +141,14 @@ struct AudioSessionAndNowPlayingTests {
         #expect(oldUnavailable == .routeChanged(.oldDeviceUnavailable))
 
         let newAvailable = AudioSessionManager.parseRouteChange([
-            AVAudioSessionRouteChangeReasonKey: NSNumber(value: AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue)
+            AVAudioSessionRouteChangeReasonKey: NSNumber(value: 1)
         ])
         #expect(newAvailable == .routeChanged(.newDeviceAvailable))
+
+        let unknownReasonNSNumber = AudioSessionManager.parseRouteChange([
+            AVAudioSessionRouteChangeReasonKey: NSNumber(value: 0)
+        ])
+        #expect(unknownReasonNSNumber == .routeChanged(.other))
 
         let categoryChange = AudioSessionManager.parseRouteChange([
             AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.categoryChange.rawValue
@@ -140,6 +159,9 @@ struct AudioSessionAndNowPlayingTests {
         #expect(AudioSessionManager.parseRouteChange([:]) == nil)
         #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: "bad"]) == nil)
         #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: true]) == nil)
+        #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: false]) == nil)
+        #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: NSNumber(value: true)]) == nil)
+        #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: NSNumber(value: false)]) == nil)
         #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: UInt(9_999)]) == nil)
     }
 
@@ -203,9 +225,13 @@ struct AudioSessionAndNowPlayingTests {
         #expect(adapter.setActiveCalls.count == 2)
     }
 
-    @Test func notificationCenterPostsEmitNormalizedEventsOnStream() async {
+    @Test func notificationCenterPostsEmitNormalizedEventsOnStream() async throws {
         let center = NotificationCenter()
-        let manager = AudioSessionManager(adapter: MockAudioSessionAdapter(), notificationCenter: center)
+        var manager: AudioSessionManager? = AudioSessionManager(
+            adapter: MockAudioSessionAdapter(),
+            notificationCenter: center
+        )
+        let stream = try #require(manager?.events)
 
         center.post(
             name: AVAudioSession.interruptionNotification,
@@ -251,12 +277,20 @@ struct AudioSessionAndNowPlayingTests {
             ]
         )
 
-        var iterator = manager.events.makeAsyncIterator()
+        manager = nil
+
+        // Posting after deallocation should neither crash nor emit additional events.
+        center.post(
+            name: AVAudioSession.interruptionNotification,
+            object: nil,
+            userInfo: [
+                AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue
+            ]
+        )
+
         var received: [AudioSessionEvent] = []
-        for _ in 0..<5 {
-            if let event = await iterator.next() {
-                received.append(event)
-            }
+        for await event in stream {
+            received.append(event)
         }
 
         #expect(received == [
@@ -337,19 +371,19 @@ struct AudioSessionAndNowPlayingTests {
             hasPrevious: true
         ))
 
+        #expect(adapter.tearDownCalls == 0)
+        let activeConfigCount = adapter.configurations.count
         controller.setActive(false, mode: .fullControl)
-        #expect(adapter.configurations.last == .init(
-            isActive: false,
-            allowPositionScrubbing: false,
-            hasNext: false,
-            hasPrevious: false
-        ))
+        #expect(controller.isActive == false)
+        #expect(adapter.tearDownCalls == 1)
+        #expect(adapter.configurations.count == activeConfigCount)
     }
 
-    @Test func remoteCommandsEmitAllSixVariantsInOrder() async {
+    @Test func remoteCommandsEmitAllSixVariantsInOrder() async throws {
         let adapter = MockNowPlayingPlatformAdapter()
-        let controller = NowPlayingController(adapter: adapter)
-        controller.setActive(true, mode: .fullControl)
+        var controller: NowPlayingController? = NowPlayingController(adapter: adapter)
+        let stream = try #require(controller?.commands)
+        controller?.setActive(true, mode: .fullControl)
 
         let expected: [RemotePlaybackCommand] = [
             .play,
@@ -364,12 +398,11 @@ struct AudioSessionAndNowPlayingTests {
             adapter.dispatch(command)
         }
 
-        var iterator = controller.commands.makeAsyncIterator()
+        controller = nil
+
         var received: [RemotePlaybackCommand] = []
-        for _ in 0..<expected.count {
-            if let command = await iterator.next() {
-                received.append(command)
-            }
+        for await command in stream {
+            received.append(command)
         }
 
         #expect(received == expected)
