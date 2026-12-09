@@ -139,6 +139,7 @@ struct TrackRowView<MenuContent: View>: View {
                 .font(AppTypography.metadataMonospaced)
                 .foregroundStyle(AppColors.brandAccent)
                 .accessibilityLabel(LocalizedStringKey("library.favorites.title"))
+                .accessibilityRemoveTraits(.isImage)
         }
     }
 
