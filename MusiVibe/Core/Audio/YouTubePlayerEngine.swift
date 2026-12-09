@@ -146,7 +146,7 @@ enum YouTubePlayerBridge: Sendable {
         if let validated = try? URLValidator.validate(origin, policy: .webTopLevel),
            let scheme = validated.scheme,
            let host = validated.host {
-            safeOrigin = "\(scheme)://\(host)"
+            safeOrigin = "\(scheme.lowercased())://\(host.lowercased())"
         } else {
             safeOrigin = defaultOrigin
         }
@@ -157,7 +157,8 @@ enum YouTubePlayerBridge: Sendable {
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://www.youtube.com https://s.ytimg.com https://*.ytimg.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'unsafe-inline'; img-src https://*.ytimg.com https://*.ggpht.com https://*.googleusercontent.com data:; media-src https://*.googlevideo.com blob: data:; connect-src https://www.youtube.com https://www.youtube-nocookie.com https://*.googlevideo.com;">
+        <meta name="referrer" content="strict-origin-when-cross-origin">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://www.youtube.com https://s.ytimg.com https://*.ytimg.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com; child-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'unsafe-inline'; img-src https://*.ytimg.com https://*.ggpht.com https://*.googleusercontent.com data:; media-src https://*.googlevideo.com blob: data:; connect-src https://www.youtube.com https://www.youtube-nocookie.com https://*.googlevideo.com;">
         <style>
         html, body, #player {
           width: 100%;
@@ -444,6 +445,9 @@ final class YouTubePlayerEngine: PlaybackEngine {
               let videoID = YouTubeVideoIDValidator.sanitize(rawVideoID) else {
             pendingLoad = nil
             currentVideoID = nil
+            if isPlayerReady {
+                evaluateJavaScript("window.musivibeStop();")
+            }
             continuation.yield(.stateChanged(.failed(.invalidSource)))
             return
         }

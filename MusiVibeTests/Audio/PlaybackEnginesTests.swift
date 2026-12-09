@@ -243,12 +243,17 @@ struct PlaybackEnginesTests {
     @Test func bootstrapHTMLIncludesCSPInlinePlaybackAndSanitizesUntrustedOrigin() {
         let html = YouTubePlayerBridge.bootstrapHTML()
         #expect(html.contains("Content-Security-Policy"))
+        #expect(html.contains("<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">"))
+        #expect(html.contains("child-src https://www.youtube.com https://www.youtube-nocookie.com;"))
         #expect(html.contains("https://www.youtube.com/iframe_api"))
         #expect(html.contains("playsinline: 1"))
         #expect(html.contains("youtube-nocookie.com"))
         #expect(html.contains(YouTubePlayerBridge.messageHandlerName))
         #expect(html.contains("musivibeLoad"))
         #expect(html.contains("musivibeStop"))
+
+        let normalizedOriginHTML = YouTubePlayerBridge.bootstrapHTML(origin: "HTTPS://WWW.YOUTUBE.COM/watch?v=abc")
+        #expect(normalizedOriginHTML.contains("origin: 'https://www.youtube.com'"))
 
         let untrustedOriginHTML = YouTubePlayerBridge.bootstrapHTML(origin: "https://evil.example.com/'><script>")
         #expect(!untrustedOriginHTML.contains("evil.example.com"))
@@ -268,9 +273,6 @@ struct PlaybackEnginesTests {
     }
 
     @Test func youTubePlayerEngineRejectsDirectAudioAndMaliciousVideoIDsAndEmitsIdleOnStop() async throws {
-        var engine: YouTubePlayerEngine? = YouTubePlayerEngine()
-        let stream = try #require(engine?.events)
-
         let directAudioURL = try #require(URL(string: "file:///tmp/sample.mp3"))
         let directTrack = Track(
             id: "direct-1",
@@ -285,45 +287,48 @@ struct PlaybackEnginesTests {
             source: .youTube(videoID: "bad');alert(1)//")
         )
 
-        engine?.load(directTrack, autoPlay: true)
-        engine?.load(maliciousTrack, autoPlay: true)
-        engine?.stop()
-
-        #expect(engine?.currentVideoID == nil)
-
-        // Release engine to finish stream and verify there is no retain cycle with WKUserContentController.
-        engine = nil
-
-        var received: [PlaybackEngineEvent] = []
-        for await event in stream {
-            received.append(event)
+        weak var weakEngine: YouTubePlayerEngine?
+        let stream: AsyncStream<PlaybackEngineEvent> = autoreleasepool {
+            let engine = YouTubePlayerEngine()
+            weakEngine = engine
+            engine.load(directTrack, autoPlay: true)
+            engine.load(maliciousTrack, autoPlay: true)
+            engine.stop()
+            #expect(engine.currentVideoID == nil)
+            return engine.events
         }
 
+        #expect(weakEngine == nil)
+
+        let received = await collectEvents(from: stream, maxCount: 3)
         #expect(received == [
             .stateChanged(.failed(.invalidSource)),
             .stateChanged(.failed(.invalidSource)),
             .stateChanged(.idle)
         ])
+        if weakEngine == nil {
+            let trailing = await collectEvents(from: stream, maxCount: 1)
+            #expect(trailing.isEmpty)
+        }
     }
 
-    @Test func youTubePlayerEngineForwardsBridgeMessagesToEventStream() async throws {
-        var engine: YouTubePlayerEngine? = YouTubePlayerEngine()
-        let stream = try #require(engine?.events)
-
-        engine?.handleBridgeMessage(["type": "ready"])
-        engine?.handleBridgeMessage(["type": "stateChange", "state": 1])
-        engine?.handleBridgeMessage(["type": "progress", "currentTime": 12.0, "duration": 180.0])
-        engine?.handleBridgeMessage(["type": "pipChange", "active": true])
-        engine?.handleBridgeMessage(["type": "error", "code": 100])
-        engine?.stop()
-
-        engine = nil
-
-        var received: [PlaybackEngineEvent] = []
-        for await event in stream {
-            received.append(event)
+    @Test func youTubePlayerEngineForwardsBridgeMessagesToEventStream() async {
+        weak var weakEngine: YouTubePlayerEngine?
+        let stream: AsyncStream<PlaybackEngineEvent> = autoreleasepool {
+            let engine = YouTubePlayerEngine()
+            weakEngine = engine
+            engine.handleBridgeMessage(["type": "ready"])
+            engine.handleBridgeMessage(["type": "stateChange", "state": 1])
+            engine.handleBridgeMessage(["type": "progress", "currentTime": 12.0, "duration": 180.0])
+            engine.handleBridgeMessage(["type": "pipChange", "active": true])
+            engine.handleBridgeMessage(["type": "error", "code": 100])
+            engine.stop()
+            return engine.events
         }
 
+        #expect(weakEngine == nil)
+
+        let received = await collectEvents(from: stream, maxCount: 5)
         #expect(received == [
             .stateChanged(.playing),
             .progress(currentTime: 12.0, duration: 180.0),
@@ -331,6 +336,10 @@ struct PlaybackEnginesTests {
             .stateChanged(.failed(.mediaUnavailable)),
             .stateChanged(.idle)
         ])
+        if weakEngine == nil {
+            let trailing = await collectEvents(from: stream, maxCount: 1)
+            #expect(trailing.isEmpty)
+        }
     }
 
     // MARK: - AVPlayerAudioEngine
@@ -348,9 +357,6 @@ struct PlaybackEnginesTests {
     }
 
     @Test func avPlayerAudioEngineRejectsYouTubeAndDisallowedURLsAndEmitsIdleOnStop() async throws {
-        var engine: AVPlayerAudioEngine? = AVPlayerAudioEngine(notificationCenter: NotificationCenter())
-        let stream = try #require(engine?.events)
-
         let youTubeTrack = Track(
             id: "yt-1",
             title: "YouTube Track",
@@ -372,25 +378,48 @@ struct PlaybackEnginesTests {
             source: .directAudio(url: insecureURL)
         )
 
-        engine?.load(youTubeTrack, autoPlay: true)
-        engine?.load(disallowedRemoteTrack, autoPlay: true)
-        engine?.load(insecureTrack, autoPlay: true)
-        engine?.stop()
-
-        #expect(engine?.currentTrackID == nil)
-
-        engine = nil
-
-        var received: [PlaybackEngineEvent] = []
-        for await event in stream {
-            received.append(event)
+        weak var weakEngine: AVPlayerAudioEngine?
+        let stream: AsyncStream<PlaybackEngineEvent> = autoreleasepool {
+            let engine = AVPlayerAudioEngine(notificationCenter: NotificationCenter())
+            weakEngine = engine
+            engine.load(youTubeTrack, autoPlay: true)
+            engine.load(disallowedRemoteTrack, autoPlay: true)
+            engine.load(insecureTrack, autoPlay: true)
+            engine.stop()
+            #expect(engine.currentTrackID == nil)
+            return engine.events
         }
 
+        #expect(weakEngine == nil)
+
+        let received = await collectEvents(from: stream, maxCount: 4)
         #expect(received == [
             .stateChanged(.failed(.invalidSource)),
             .stateChanged(.failed(.invalidSource)),
             .stateChanged(.failed(.invalidSource)),
             .stateChanged(.idle)
         ])
+        if weakEngine == nil {
+            let trailing = await collectEvents(from: stream, maxCount: 1)
+            #expect(trailing.isEmpty)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func collectEvents(
+        from stream: AsyncStream<PlaybackEngineEvent>,
+        maxCount: Int
+    ) async -> [PlaybackEngineEvent] {
+        guard maxCount > 0 else { return [] }
+        var received: [PlaybackEngineEvent] = []
+        received.reserveCapacity(maxCount)
+        for await event in stream {
+            received.append(event)
+            if received.count >= maxCount {
+                break
+            }
+        }
+        return received
     }
 }

@@ -36,6 +36,27 @@ private final class AVPlayerEndObserverProxy: NSObject {
     }
 }
 
+/// Non-isolated RAII handle removing an `AVPlayer` periodic time observer on invalidation or deinit.
+private final class AVPlayerTimeObserverHandle {
+    private let player: AVPlayer
+    private var token: Any?
+
+    init(player: AVPlayer, token: Any) {
+        self.player = player
+        self.token = token
+    }
+
+    deinit {
+        invalidate()
+    }
+
+    func invalidate() {
+        guard let token else { return }
+        self.token = nil
+        player.removeTimeObserver(token)
+    }
+}
+
 /// Native `AVPlayer` playback engine handling validated `.directAudio` track sources.
 @MainActor
 final class AVPlayerAudioEngine: PlaybackEngine {
@@ -44,7 +65,7 @@ final class AVPlayerAudioEngine: PlaybackEngine {
     private let player: AVPlayer
     private let notificationCenter: NotificationCenter
 
-    private var timeObserverToken: Any?
+    private var timeObserverHandle: AVPlayerTimeObserverHandle?
     private var itemStatusObservation: NSKeyValueObservation?
     private var timeControlStatusObservation: NSKeyValueObservation?
     private var endOfTrackProxy: AVPlayerEndObserverProxy?
@@ -119,7 +140,7 @@ final class AVPlayerAudioEngine: PlaybackEngine {
         )
 
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
-        timeObserverToken = player.addPeriodicTimeObserver(
+        let token = player.addPeriodicTimeObserver(
             forInterval: interval,
             queue: .main
         ) { [weak self] time in
@@ -128,6 +149,7 @@ final class AVPlayerAudioEngine: PlaybackEngine {
                 self?.handlePeriodicTime(seconds: seconds, generation: generation)
             }
         }
+        timeObserverHandle = AVPlayerTimeObserverHandle(player: player, token: token)
 
         player.replaceCurrentItem(with: item)
         if autoPlay {
@@ -239,10 +261,8 @@ final class AVPlayerAudioEngine: PlaybackEngine {
     }
 
     private func tearDownPlaybackObservers() {
-        if let token = timeObserverToken {
-            player.removeTimeObserver(token)
-            timeObserverToken = nil
-        }
+        timeObserverHandle?.invalidate()
+        timeObserverHandle = nil
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
         timeControlStatusObservation?.invalidate()
