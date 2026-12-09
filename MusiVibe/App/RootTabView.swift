@@ -37,7 +37,7 @@ struct RootTabView: View {
 
             Tab(value: AppTab.library) {
                 tabNavigationStack(for: .library) {
-                    libraryContent
+                    LibraryView(viewModel: container.libraryViewModel)
                 }
             } label: {
                 Label(AppTab.library.localizedTitleKey, systemImage: AppTab.library.symbolName)
@@ -77,16 +77,6 @@ struct RootTabView: View {
                 )
             )
         }
-    }
-
-    private var libraryContent: some View {
-        StateFeedbackView(
-            .empty(
-                symbol: AppTab.library.symbolName,
-                titleKey: "state.library.empty.title",
-                messageKey: "state.library.empty.message"
-            )
-        )
     }
 
     private var apiKeyMissingFeedback: some View {

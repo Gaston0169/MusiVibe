@@ -107,6 +107,28 @@ struct AppContainerTests {
         #expect(tracks == [stubTrack])
         #expect(await mockService.trendingCallCount == 1)
     }
+
+    @MainActor
+    @Test func appContainerWiresLibraryRepositoryAndViewModel() throws {
+        let authorizer = SecretsConfigAuthorizer(
+            infoDictionary: ["YOUTUBE_API_KEY": "TEST_YOUTUBE_API_KEY_VALUE"],
+            bundleIdentifier: "com.musivibe.ios"
+        )
+        let container = AppContainer(authorizer: authorizer)
+
+        #expect(container.libraryRepository is SwiftDataLibraryRepository)
+        #expect(container.libraryViewModel.playlists.isEmpty)
+
+        let created = try #require(
+            container.libraryViewModel.createPlaylist(name: "Morning Mix")
+        )
+        #expect(created.name == "Morning Mix")
+        #expect(container.libraryViewModel.playlists.map(\.id) == [created.id])
+
+        let persisted = try container.libraryRepository.fetchPlaylists()
+        #expect(persisted.map(\.id) == [created.id])
+        #expect(persisted.first?.name == "Morning Mix")
+    }
 }
 
 private actor MockMusicCatalogService: MusicCatalogService {

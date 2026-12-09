@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Entry point of the MusiVibe iOS 26 application.
@@ -8,6 +9,7 @@ struct MusiVibeApp: App {
     var body: some Scene {
         WindowGroup {
             RootTabView(container: container)
+                .modelContainer(container.modelContainer)
         }
     }
 }
