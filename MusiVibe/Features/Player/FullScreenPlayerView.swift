@@ -138,6 +138,7 @@ struct FullScreenPlayerView: View {
                 .offset(y: reduceMotion ? 0 : dragOffsetY)
             }
         }
+        .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
         .onChange(of: coordinator.currentTrack?.id) { _, _ in
             isScrubbing = false
@@ -168,6 +169,14 @@ struct FullScreenPlayerView: View {
         return palette.recommendedScrimOpacity
     }
 
+    private var scrimBaseColor: Color {
+        if colorSchemeContrast == .increased {
+            return .black
+        }
+        let base = ArtworkPaletteBuilder.scrimBase
+        return Color(red: base.red, green: base.green, blue: base.blue)
+    }
+
     private var adaptiveBackdrop: some View {
         ZStack {
             LinearGradient(
@@ -187,7 +196,7 @@ struct FullScreenPlayerView: View {
                 endPoint: .bottomTrailing
             )
 
-            AppColors.playerDimScrim
+            scrimBaseColor
                 .opacity(effectiveScrimOpacity)
         }
         .ignoresSafeArea()
@@ -240,7 +249,8 @@ struct FullScreenPlayerView: View {
                 .frame(width: videoSlotSize.width, height: videoSlotSize.height)
 
         case .youTube:
-            let artworkSide = min(videoSlotSize.width, max(88, videoSlotSize.height - 40))
+            let labelAllowance: CGFloat = dynamicTypeSize.isAccessibilitySize ? 96 : 40
+            let artworkSide = min(videoSlotSize.width, max(64, videoSlotSize.height - labelAllowance))
             VStack(spacing: 10) {
                 ArtworkImageView(
                     url: track.artworkURL,
@@ -474,7 +484,7 @@ struct FullScreenPlayerView: View {
                         scrubbingTime = coordinator.currentTime
                         isScrubbing = true
                         scrubFeedbackTrigger.toggle()
-                    } else {
+                    } else if isScrubbing {
                         isScrubbing = false
                         coordinator.seek(to: scrubbingTime)
                         scrubFeedbackTrigger.toggle()

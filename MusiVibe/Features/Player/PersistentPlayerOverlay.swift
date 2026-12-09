@@ -133,14 +133,17 @@ struct PersistentPlayerOverlay: View {
     @State private var floatingDragDelta: CGSize = .zero
     @State private var interactiveCollapseOffset: CGFloat = 0
 
-    private var shouldHostYouTubeVideo: Bool {
+    private var hasActiveYouTubeWebView: Bool {
         guard coordinator.hasActiveSession,
               case .youTube = coordinator.currentTrack?.source,
-              !coordinator.isPictureInPictureActive,
               coordinator.youTubeWebView != nil else {
             return false
         }
         return true
+    }
+
+    private var isInlineYouTubeVisible: Bool {
+        hasActiveYouTubeWebView && !coordinator.isPictureInPictureActive
     }
 
     var body: some View {
@@ -180,8 +183,9 @@ struct PersistentPlayerOverlay: View {
                     .zIndex(1)
                 }
 
-                if shouldHostYouTubeVideo, let webView = coordinator.youTubeWebView {
+                if hasActiveYouTubeWebView, let webView = coordinator.youTubeWebView {
                     let isExpanded = coordinator.isPlayerExpanded
+                    let isPiP = coordinator.isPictureInPictureActive
                     let currentOrigin = isExpanded
                         ? CGPoint(
                             x: expandedFrame.minX,
@@ -191,7 +195,7 @@ struct PersistentPlayerOverlay: View {
                     let currentVideoSize = isExpanded ? expandedFrame.size : floatingVideoSize
 
                     VStack(spacing: 0) {
-                        if !isExpanded {
+                        if !isExpanded && !isPiP {
                             floatingHeaderBar(
                                 trackTitle: coordinator.currentTrack?.title ?? "",
                                 width: floatingVideoSize.width,
@@ -201,7 +205,7 @@ struct PersistentPlayerOverlay: View {
                             )
                         }
 
-                        // Single stable `PersistentWebViewHost` branch shared across expanded and floating modes.
+                        // Single stable `PersistentWebViewHost` branch shared across expanded, floating, and PiP modes.
                         PersistentWebViewHost(webView: webView)
                             .frame(
                                 width: currentVideoSize.width,
@@ -214,7 +218,7 @@ struct PersistentPlayerOverlay: View {
                                 )
                             )
                     }
-                    .background(isExpanded ? Color.clear : Self.floatingChromeBackground)
+                    .background((isExpanded || isPiP) ? Color.clear : Self.floatingChromeBackground)
                     .clipShape(
                         RoundedRectangle(
                             cornerRadius: isExpanded ? AppMetrics.cardCornerRadius : 14,
@@ -222,11 +226,14 @@ struct PersistentPlayerOverlay: View {
                         )
                     )
                     .shadow(
-                        color: isExpanded ? .clear : Color.black.opacity(0.35),
-                        radius: isExpanded ? 0 : 14,
+                        color: (isExpanded || isPiP) ? .clear : Color.black.opacity(0.35),
+                        radius: (isExpanded || isPiP) ? 0 : 14,
                         x: 0,
-                        y: isExpanded ? 0 : 6
+                        y: (isExpanded || isPiP) ? 0 : 6
                     )
+                    .opacity(isPiP ? 0 : 1)
+                    .allowsHitTesting(!isPiP)
+                    .accessibilityHidden(isPiP)
                     .offset(x: currentOrigin.x, y: currentOrigin.y)
                     .animation(
                         AppMotion.standardSpring(reduceMotion: reduceMotion),
@@ -240,7 +247,7 @@ struct PersistentPlayerOverlay: View {
                 height: containerSize.height,
                 alignment: .topLeading
             )
-            .allowsHitTesting(coordinator.isPlayerExpanded || shouldHostYouTubeVideo)
+            .allowsHitTesting(coordinator.isPlayerExpanded || isInlineYouTubeVisible)
             .onChange(of: containerSize) { _, newSize in
                 guard let savedOrigin = floatingOrigin else {
                     return
@@ -344,10 +351,8 @@ struct PersistentPlayerOverlay: View {
                         floatingContainerSize: floatingContainerSize,
                         in: containerSize
                     )
+                    floatingOrigin = clamped
                     floatingDragDelta = .zero
-                    withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
-                        floatingOrigin = clamped
-                    }
                 }
         )
     }
