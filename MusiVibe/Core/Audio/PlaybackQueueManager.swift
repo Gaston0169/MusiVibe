@@ -59,20 +59,12 @@ struct PlaybackQueueManager: Equatable, Sendable {
         return Array(activeTracks[(currentIndex + 1)...])
     }
 
-    /// Whether a next track (or repeat loop target) is available.
+    /// Whether a user-initiated next track (or repeat-all wrap target) is available.
     var hasNext: Bool {
         guard let currentIndex, activeTracks.indices.contains(currentIndex) else {
             return false
         }
-        if currentIndex + 1 < activeTracks.count {
-            return true
-        }
-        switch repeatMode {
-        case .off:
-            return false
-        case .all, .one:
-            return true
-        }
+        return currentIndex + 1 < activeTracks.count || repeatMode == .all
     }
 
     /// Whether a previous track (or repeat-all wrap target) is available.

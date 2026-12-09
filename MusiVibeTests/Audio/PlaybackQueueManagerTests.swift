@@ -292,9 +292,10 @@ struct PlaybackQueueManagerTests {
         // User-initiated skip advances normally
         #expect(oneQueue.advance(userInitiated: true) == t2)
         #expect(oneQueue.currentIndex == 1)
+        #expect(oneQueue.hasNext == true)
         #expect(oneQueue.advance(userInitiated: true) == t3)
         #expect(oneQueue.currentIndex == 2)
-        #expect(oneQueue.hasNext == true)
+        #expect(oneQueue.hasNext == false)
         #expect(oneQueue.advance(userInitiated: false) == t3)
         #expect(oneQueue.advance(userInitiated: true) == nil)
         #expect(oneQueue.currentIndex == 2)
@@ -417,6 +418,71 @@ struct PlaybackQueueManagerTests {
         #expect(queue.activeTracks == [t1, t2])
         #expect(queue.originalTracks == [t1, t2])
         #expect(queue.currentIndex == 0)
+    }
+
+    @Test func equatableComparesObservableStateAcrossDifferentMutationHistories() {
+        let t1 = makeTrack(1)
+        let t2 = makeTrack(2)
+        let t3 = makeTrack(3)
+        let extra = makeTrack(99)
+
+        var directQueue = PlaybackQueueManager()
+        directQueue.play(tracks: [t1, t2, t3], startingAt: 1)
+
+        var mutatedQueue = PlaybackQueueManager()
+        mutatedQueue.play(tracks: [t1], startingAt: 0)
+        mutatedQueue.append(extra)
+        mutatedQueue.append(t2)
+        mutatedQueue.append(t3)
+        mutatedQueue.removeFromUpNext(at: 0) // removes `extra`, keeping higher internal entry IDs
+        mutatedQueue.advance(userInitiated: true)
+
+        #expect(directQueue == mutatedQueue)
+
+        mutatedQueue.cycleRepeatMode()
+        #expect(directQueue != mutatedQueue)
+    }
+
+    @Test func shuffleResilienceAgainstMalformedCustomShufflerAndDuplicateInsertedTrack() {
+        let t1 = makeTrack(1)
+        let t2 = makeTrack(2)
+        let t3 = makeTrack(3)
+        let t4 = makeTrack(4)
+
+        // Malformed shuffler that duplicates one track and drops the others
+        var queue = PlaybackQueueManager()
+        queue.play(tracks: [t1, t2, t3, t4], startingAt: 0)
+        queue.toggleShuffle(using: { remaining in
+            guard let first = remaining.first else { return [] }
+            return [first, first]
+        })
+
+        #expect(queue.isShuffled == true)
+        #expect(queue.currentIndex == 0)
+        #expect(queue.activeTracks.count == 4)
+        #expect(queue.activeTracks == [t1, t2, t3, t4])
+        #expect(queue.originalTracks == [t1, t2, t3, t4])
+
+        queue.toggleShuffle()
+        #expect(queue.activeTracks == [t1, t2, t3, t4])
+        #expect(queue.currentIndex == 0)
+
+        // Insert a duplicate of the currently playing track while shuffled, advance onto it, then unshuffle
+        var duplicateQueue = PlaybackQueueManager()
+        duplicateQueue.play(tracks: [t1, t2, t3], startingAt: 0)
+        duplicateQueue.toggleShuffle(using: { $0.reversed() })
+        // active: [t1(orig), t3, t2], original: [t1(orig), t2, t3]
+
+        duplicateQueue.insertNext(t1)
+        // active: [t1(orig), t1(inserted), t3, t2], original: [t1(orig), t1(inserted), t2, t3]
+        #expect(duplicateQueue.advance(userInitiated: true) == t1)
+        #expect(duplicateQueue.currentIndex == 1)
+
+        duplicateQueue.toggleShuffle()
+        #expect(duplicateQueue.isShuffled == false)
+        #expect(duplicateQueue.activeTracks == [t1, t1, t2, t3])
+        #expect(duplicateQueue.currentIndex == 1)
+        #expect(duplicateQueue.currentTrack == t1)
     }
 
     // MARK: - Clear
