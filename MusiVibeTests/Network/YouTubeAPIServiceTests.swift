@@ -215,14 +215,14 @@ struct YouTubeAPIServiceTests {
         }
         """#
 
-        await client.setHandler { request, _ in
+        await client.setHandler { (request, _) throws(NetworkError) -> HTTPResponse in
             switch request.url?.path(percentEncoded: false) {
             case "/youtube/v3/search":
                 return Self.makeJSONResponse(searchAllJSON)
             case "/youtube/v3/videos":
                 return Self.makeJSONResponse(batchVideosJSON)
             default:
-                throw .invalidResponse
+                throw NetworkError.invalidResponse
             }
         }
 
@@ -414,7 +414,7 @@ struct YouTubeAPIServiceTests {
         }
         """#
 
-        await client.setHandler { request, _ in
+        await client.setHandler { (request, _) throws(NetworkError) -> HTTPResponse in
             switch request.url?.path(percentEncoded: false) {
             case "/youtube/v3/channels":
                 return Self.makeJSONResponse(channelJSON)
@@ -425,7 +425,7 @@ struct YouTubeAPIServiceTests {
             case "/youtube/v3/playlists":
                 return Self.makeJSONResponse(playlistsJSON)
             default:
-                throw .invalidResponse
+                throw NetworkError.invalidResponse
             }
         }
 
@@ -524,14 +524,14 @@ struct YouTubeAPIServiceTests {
         }
         """#
 
-        await client.setHandler { request, _ in
+        await client.setHandler { (request, _) throws(NetworkError) -> HTTPResponse in
             switch request.url?.path(percentEncoded: false) {
             case "/youtube/v3/playlistItems":
                 return Self.makeJSONResponse(playlistItemsJSON)
             case "/youtube/v3/videos":
                 return Self.makeJSONResponse(videosJSON)
             default:
-                throw .invalidResponse
+                throw NetworkError.invalidResponse
             }
         }
 
@@ -782,14 +782,14 @@ struct YouTubeAPIServiceTests {
         }
         """#
 
-        await client.setHandler { request, _ in
+        await client.setHandler { (request, _) throws(NetworkError) -> HTTPResponse in
             switch request.url?.path(percentEncoded: false) {
             case "/youtube/v3/search":
                 return Self.makeJSONResponse(moodSearchJSON)
             case "/youtube/v3/videos":
                 return Self.makeJSONResponse(moodVideosJSON)
             default:
-                throw .invalidResponse
+                throw NetworkError.invalidResponse
             }
         }
 

@@ -53,7 +53,7 @@ actor YouTubeAPIService: MusicCatalogService {
         let request = try YouTubeEndpoint.trendingMusicVideos(regionCode: normalizedRegion)
         let cacheKey = "trending:\(normalizedRegion)"
 
-        return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.trendingTTL) {
+        return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.trendingTTL) { () async throws(NetworkError) -> [Track] in
             let response = try await self.performAndDecode(request, as: YouTubeVideoListResponse.self)
             let tracks = (response.items ?? []).compactMap { $0.toTrack() }
             let embeddableTracks = tracks.filter(\.isEmbeddable)
@@ -78,7 +78,7 @@ actor YouTubeAPIService: MusicCatalogService {
         let normalizedID = mood.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let cacheKey = "mood:\(normalizedID):\(sanitizedQuery.lowercased())"
 
-        return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.moodTTL) {
+        return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.moodTTL) { () async throws(NetworkError) -> [Track] in
             let searchResponse = try await self.performAndDecode(searchRequest, as: YouTubeSearchListResponse.self)
             let initialTracks = (searchResponse.items ?? []).compactMap { $0.toTrack() }
             return try await self.enrichTracks(initialTracks)
@@ -107,7 +107,7 @@ actor YouTubeAPIService: MusicCatalogService {
         )
         let cacheKey = "search:\(scope.rawValue):\(sanitizedQuery.lowercased()):\(normalizedToken ?? "")"
 
-        return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.searchTTL) {
+        return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.searchTTL) { () async throws(NetworkError) -> YouTubeSearchPage in
             let searchResponse = try await self.performAndDecode(searchRequest, as: YouTubeSearchListResponse.self)
             let items = searchResponse.items ?? []
             let initialTracks = items.compactMap { $0.toTrack() }
@@ -131,10 +131,10 @@ actor YouTubeAPIService: MusicCatalogService {
         let playlistsRequest = try YouTubeEndpoint.channelPlaylists(channelID: trimmedID, maxResults: 15)
         let cacheKey = "artist:\(trimmedID)"
 
-        return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.artistDetailTTL) {
+        return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.artistDetailTTL) { () async throws(NetworkError) -> ArtistDetail in
             let channelResponse = try await self.performAndDecode(channelRequest, as: YouTubeChannelListResponse.self)
             guard let artist = channelResponse.items?.first?.toArtist() else {
-                throw .httpStatus(code: 404, message: "Artist not found")
+                throw NetworkError.httpStatus(code: 404, message: "Artist not found")
             }
 
             let topTracks: [Track]
@@ -214,7 +214,7 @@ actor YouTubeAPIService: MusicCatalogService {
         let trimmedID = playlistID.trimmingCharacters(in: .whitespacesAndNewlines)
         let cacheKey = "playlist:\(trimmedID)"
 
-        return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.playlistTTL) {
+        return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.playlistTTL) { () async throws(NetworkError) -> [Track] in
             let itemsResponse = try await self.performAndDecode(
                 itemsRequest,
                 as: YouTubePlaylistItemListResponse.self
