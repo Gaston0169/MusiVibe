@@ -128,6 +128,11 @@ struct YouTubeAPIServiceTests {
         #expect(cached == first)
         #expect(await client.requestCount() == 1)
 
+        let catalog: any MusicCatalogService = service
+        let cachedViaProtocolDefault = try await catalog.fetchTrendingTracks()
+        #expect(cachedViaProtocolDefault == first)
+        #expect(await client.requestCount() == 1)
+
         clock.advance(by: 1 * 3600 + 1)
         let refreshed = try await service.fetchTrendingTracks(regionCode: "FR")
         #expect(refreshed == first)
@@ -308,6 +313,11 @@ struct YouTubeAPIServiceTests {
         #expect(page.tracks.isEmpty)
         #expect(page.playlists.isEmpty)
         #expect(page.artists.map(\.id) == ["UC_1", "UC_2"])
+
+        let catalog: any MusicCatalogService = service
+        let cachedViaProtocolDefault = try await catalog.search(query: "Daft Punk", scope: .artists)
+        #expect(cachedViaProtocolDefault == page)
+        #expect(await client.requestCount() == 1)
     }
 
     @Test func fetchArtistDetailUsesUploadsAndViewCountSortWithoutSearchListAndCaches24Hours() async throws {

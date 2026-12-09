@@ -10,12 +10,12 @@ protocol MusicCatalogService: Sendable {
 }
 
 extension MusicCatalogService {
-    func fetchTrendingTracks(regionCode: String = "FR") async throws(NetworkError) -> [Track] {
-        try await fetchTrendingTracks(regionCode: regionCode)
+    func fetchTrendingTracks() async throws(NetworkError) -> [Track] {
+        try await fetchTrendingTracks(regionCode: "FR")
     }
 
-    func search(query: String, scope: SearchScope, pageToken: String? = nil) async throws(NetworkError) -> YouTubeSearchPage {
-        try await search(query: query, scope: scope, pageToken: pageToken)
+    func search(query: String, scope: SearchScope) async throws(NetworkError) -> YouTubeSearchPage {
+        try await search(query: query, scope: scope, pageToken: nil)
     }
 }
 
