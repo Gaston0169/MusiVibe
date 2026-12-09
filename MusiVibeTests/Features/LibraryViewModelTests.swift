@@ -1,5 +1,7 @@
 import Foundation
+import Observation
 import SwiftData
+import Synchronization
 import Testing
 @testable import MusiVibe
 
@@ -276,5 +278,49 @@ struct LibraryViewModelTests {
         #expect(harness.viewModel.filteredHistory.isEmpty)
         #expect(try harness.repository.fetchListeningHistory().isEmpty)
         #expect(harness.viewModel.errorMessageKey == nil)
+    }
+
+    @MainActor
+    @Test func moveTracksInvalidatesPlaylistDetailObservationWithoutClockAdvance() throws {
+        let harness = try makeHarness()
+        let playlist = try #require(harness.viewModel.createPlaylist(name: "Observation Mix"))
+        #expect(harness.viewModel.addTrack(makeTrack(id: "A"), toPlaylist: playlist.id) == true)
+        #expect(harness.viewModel.addTrack(makeTrack(id: "B"), toPlaylist: playlist.id) == true)
+        #expect(harness.viewModel.addTrack(makeTrack(id: "C"), toPlaylist: playlist.id) == true)
+
+        let observationFlag = ObservationFlag()
+        let initialOrder = withObservationTracking {
+            harness.viewModel.playlistDetail(id: playlist.id)?.tracks.map(\.id)
+        } onChange: {
+            observationFlag.markTriggered()
+        }
+
+        #expect(initialOrder == ["A", "B", "C"])
+        #expect(observationFlag.isTriggered == false)
+
+        // Intentionally do not advance TestClock so summary metadata (`updatedAt`, `trackCount`, `coverArtworkURL`) stays equal.
+        harness.viewModel.moveTracks(
+            inPlaylist: playlist.id,
+            fromOffsets: IndexSet(integer: 2),
+            toOffset: 0
+        )
+
+        #expect(observationFlag.isTriggered == true)
+        #expect(
+            harness.viewModel.playlistDetail(id: playlist.id)?.tracks.map(\.id)
+                == ["C", "A", "B"]
+        )
+    }
+}
+
+private final class ObservationFlag: Sendable {
+    private let triggered = Mutex(false)
+
+    func markTriggered() {
+        triggered.withLock { $0 = true }
+    }
+
+    var isTriggered: Bool {
+        triggered.withLock { $0 }
     }
 }

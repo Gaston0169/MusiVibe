@@ -16,6 +16,15 @@ struct AddToPlaylistSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if let errorKey = viewModel.errorMessageKey {
+                    Section {
+                        LibraryErrorBannerRow(
+                            errorKey: errorKey,
+                            onDismiss: { viewModel.dismissError() }
+                        )
+                    }
+                }
+
                 Section {
                     TextField(
                         LocalizedStringKey("playlist.name.placeholder"),
@@ -69,7 +78,9 @@ struct AddToPlaylistSheet: View {
                                     return
                                 }
                                 _ = viewModel.addTrack(track, toPlaylist: playlist.id)
-                                dismiss()
+                                if viewModel.errorMessageKey == nil {
+                                    dismiss()
+                                }
                             } label: {
                                 existingPlaylistRow(
                                     playlist: playlist,
@@ -188,7 +199,9 @@ struct AddToPlaylistSheet: View {
             return
         }
         _ = viewModel.addTrack(track, toPlaylist: created.id)
-        dismiss()
+        if viewModel.errorMessageKey == nil {
+            dismiss()
+        }
     }
 }
 

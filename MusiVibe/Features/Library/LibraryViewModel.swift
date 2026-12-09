@@ -6,6 +6,7 @@ import Observation
 @Observable
 final class LibraryViewModel {
     private let repository: any LibraryRepositoryProtocol
+    private var playlistRevision: UInt64 = 0
 
     private(set) var favorites: [Track] = []
     private(set) var playlists: [LocalPlaylistSummary] = []
@@ -67,6 +68,7 @@ final class LibraryViewModel {
             favorites = loadedFavorites
             playlists = loadedPlaylists
             listeningHistory = loadedHistory
+            playlistRevision &+= 1
             errorMessageKey = nil
         } catch {
             handleError(error)
@@ -78,6 +80,7 @@ final class LibraryViewModel {
         do {
             let created = try repository.createPlaylist(name: name)
             playlists = try repository.fetchPlaylists()
+            playlistRevision &+= 1
             errorMessageKey = nil
             return created
         } catch {
@@ -91,6 +94,7 @@ final class LibraryViewModel {
         do {
             try repository.renamePlaylist(id: id, newName: newName)
             playlists = try repository.fetchPlaylists()
+            playlistRevision &+= 1
             errorMessageKey = nil
             return true
         } catch {
@@ -103,6 +107,7 @@ final class LibraryViewModel {
         do {
             try repository.deletePlaylist(id: id)
             playlists = try repository.fetchPlaylists()
+            playlistRevision &+= 1
             errorMessageKey = nil
         } catch {
             handleError(error)
@@ -127,6 +132,7 @@ final class LibraryViewModel {
         do {
             let added = try repository.addTrack(track, toPlaylist: playlistID)
             playlists = try repository.fetchPlaylists()
+            playlistRevision &+= 1
             errorMessageKey = nil
             return added
         } catch {
@@ -139,6 +145,7 @@ final class LibraryViewModel {
         do {
             try repository.removeTrack(trackID: trackID, fromPlaylist: playlistID)
             playlists = try repository.fetchPlaylists()
+            playlistRevision &+= 1
             errorMessageKey = nil
         } catch {
             handleError(error)
@@ -153,6 +160,7 @@ final class LibraryViewModel {
                 toOffset: toOffset
             )
             playlists = try repository.fetchPlaylists()
+            playlistRevision &+= 1
             errorMessageKey = nil
         } catch {
             handleError(error)
@@ -160,8 +168,8 @@ final class LibraryViewModel {
     }
 
     func playlistDetail(id: UUID) -> LocalPlaylistDetail? {
-        // Observe `playlists` so SwiftUI invalidates detail views whenever any playlist mutation refreshes summaries.
-        let _ = playlists
+        // Observe `playlists` and `playlistRevision` so SwiftUI always invalidates detail views on any playlist mutation.
+        let _ = (playlists, playlistRevision)
         return try? repository.fetchPlaylistDetail(id: id)
     }
 
