@@ -27,8 +27,6 @@ actor YouTubeAPIService: MusicCatalogService {
     static let artistDetailTTL: TimeInterval = 24 * 3600
     static let playlistTTL: TimeInterval = 24 * 3600
 
-    private static let defaultRegionCode = "FR"
-
     private struct InFlightEntry: Sendable {
         let id: UUID
         let task: Task<Data, any Error>
@@ -36,19 +34,22 @@ actor YouTubeAPIService: MusicCatalogService {
 
     private let httpClient: any HTTPClientProtocol
     private let cache: APICache
+    private let onCoalesced: (@Sendable (String) async -> Void)?
     private var inFlight: [String: InFlightEntry] = [:]
 
     init(
         httpClient: any HTTPClientProtocol,
-        cache: APICache = APICache()
+        cache: APICache = APICache(),
+        onCoalesced: (@Sendable (String) async -> Void)? = nil
     ) {
         self.httpClient = httpClient
         self.cache = cache
+        self.onCoalesced = onCoalesced
     }
 
     /// Fetches trending music videos (1 quota unit), prioritizing embeddable tracks and caching for 6 hours.
-    func fetchTrendingTracks(regionCode: String = "FR") async throws(NetworkError) -> [Track] {
-        let normalizedRegion = Self.normalizeRegionCode(regionCode)
+    func fetchTrendingTracks(regionCode: String) async throws(NetworkError) -> [Track] {
+        let normalizedRegion = YouTubeEndpoint.normalizeRegionCode(regionCode)
         let request = try YouTubeEndpoint.trendingMusicVideos(regionCode: normalizedRegion)
         let cacheKey = "trending:\(normalizedRegion)"
 
@@ -88,7 +89,7 @@ actor YouTubeAPIService: MusicCatalogService {
     func search(
         query: String,
         scope: SearchScope,
-        pageToken: String? = nil
+        pageToken: String?
     ) async throws(NetworkError) -> YouTubeSearchPage {
         let sanitizedQuery: String
         do {
@@ -97,7 +98,7 @@ actor YouTubeAPIService: MusicCatalogService {
             throw .security(error)
         }
 
-        let normalizedToken = Self.normalizedPageToken(pageToken)
+        let normalizedToken = YouTubeEndpoint.normalizedPageToken(pageToken)
         let searchRequest = try YouTubeEndpoint.search(
             query: sanitizedQuery,
             scope: scope,
@@ -118,7 +119,7 @@ actor YouTubeAPIService: MusicCatalogService {
                 tracks: enrichedTracks,
                 artists: artists,
                 playlists: playlists,
-                nextPageToken: Self.normalizedPageToken(searchResponse.nextPageToken)
+                nextPageToken: YouTubeEndpoint.normalizedPageToken(searchResponse.nextPageToken)
             )
         }
     }
@@ -262,6 +263,9 @@ actor YouTubeAPIService: MusicCatalogService {
         }
 
         if let existing = inFlight[cacheKey] {
+            if let onCoalesced {
+                await onCoalesced(cacheKey)
+            }
             return try await awaitAndDecode(existing.task, as: Value.self)
         }
 
@@ -274,29 +278,41 @@ actor YouTubeAPIService: MusicCatalogService {
         }
 
         if let existing = inFlight[cacheKey] {
+            if let onCoalesced {
+                await onCoalesced(cacheKey)
+            }
             return try await awaitAndDecode(existing.task, as: Value.self)
         }
 
         let entryID = UUID()
         let task = Task<Data, any Error> {
-            let value = try await operation()
             do {
-                return try JSONEncoder().encode(value)
+                let value = try await operation()
+                do {
+                    return try JSONEncoder().encode(value)
+                } catch {
+                    throw NetworkError.decodingFailed
+                }
             } catch {
-                throw NetworkError.decodingFailed
+                self.clearInFlight(forKey: cacheKey, id: entryID)
+                throw error
             }
         }
 
         inFlight[cacheKey] = InFlightEntry(id: entryID, task: task)
         defer {
-            if inFlight[cacheKey]?.id == entryID {
-                inFlight[cacheKey] = nil
-            }
+            clearInFlight(forKey: cacheKey, id: entryID)
         }
 
         let decoded = try await awaitAndDecode(task, as: Value.self)
         await cache.insert(decoded, forKey: cacheKey, ttl: ttl)
         return decoded
+    }
+
+    private func clearInFlight(forKey cacheKey: String, id: UUID) {
+        if inFlight[cacheKey]?.id == id {
+            inFlight[cacheKey] = nil
+        }
     }
 
     private func awaitAndDecode<Value: Decodable & Sendable>(
@@ -351,24 +367,5 @@ actor YouTubeAPIService: MusicCatalogService {
         )
 
         return initialTracks.map { enrichedByID[$0.id] ?? $0 }
-    }
-
-    private static func normalizeRegionCode(_ raw: String) -> String {
-        let candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let scalars = Array(candidate.unicodeScalars)
-        guard scalars.count == 2,
-              scalars.allSatisfy({ $0.value >= 0x41 && $0.value <= 0x5A })
-        else {
-            return defaultRegionCode
-        }
-        return candidate
-    }
-
-    private static func normalizedPageToken(_ raw: String?) -> String? {
-        guard let raw else {
-            return nil
-        }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 }

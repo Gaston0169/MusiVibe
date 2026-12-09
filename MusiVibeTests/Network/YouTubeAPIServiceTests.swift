@@ -128,6 +128,10 @@ struct YouTubeAPIServiceTests {
         #expect(cached == first)
         #expect(await client.requestCount() == 1)
 
+        let cachedViaConcreteDefault = try await service.fetchTrendingTracks()
+        #expect(cachedViaConcreteDefault == first)
+        #expect(await client.requestCount() == 1)
+
         let catalog: any MusicCatalogService = service
         let cachedViaProtocolDefault = try await catalog.fetchTrendingTracks()
         #expect(cachedViaProtocolDefault == first)
@@ -566,6 +570,7 @@ struct YouTubeAPIServiceTests {
         let clock = TestClock()
         let cache = APICache(directoryURL: cacheDir, maxMemoryEntries: 50, timeProvider: clock)
         let client = MockHTTPClient()
+        let barrier = CoalesceBarrier()
 
         let trendingJSON = #"""
         {
@@ -585,26 +590,104 @@ struct YouTubeAPIServiceTests {
             Self.makeJSONResponse(trendingJSON)
         }
 
-        let service = YouTubeAPIService(httpClient: client, cache: cache)
-
-        let gateController = Task {
-            await client.waitUntilGateEntered()
-            for _ in 0..<5 {
-                await Task.yield()
+        let service = YouTubeAPIService(
+            httpClient: client,
+            cache: cache,
+            onCoalesced: { _ in
+                await barrier.record()
             }
-            #expect(await client.requestCount() == 1)
-            await client.releaseGate()
+        )
+
+        let first = Task {
+            try await service.fetchTrendingTracks(regionCode: "FR")
         }
+        await client.waitUntilGateEntered()
 
-        async let first = service.fetchTrendingTracks(regionCode: "FR")
-        async let second = service.fetchTrendingTracks(regionCode: "FR")
+        let second = Task {
+            try await service.fetchTrendingTracks(regionCode: "FR")
+        }
+        await barrier.waitUntilCount(1)
+        #expect(await client.requestCount() == 1)
+        #expect(await barrier.count() == 1)
 
-        let (firstTracks, secondTracks) = try await (first, second)
-        await gateController.value
+        await client.releaseGate()
+
+        let firstTracks = try await first.value
+        let secondTracks = try await second.value
 
         #expect(firstTracks == secondTracks)
         #expect(firstTracks.map(\.id) == ["c1"])
         #expect(await client.requestCount() == 1)
+    }
+
+    @Test func concurrentIdenticalFailingRequestsCoalesceWithoutCachingAndRetrySucceeds() async throws {
+        let cacheDir = try Self.makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let clock = TestClock()
+        let cache = APICache(directoryURL: cacheDir, maxMemoryEntries: 50, timeProvider: clock)
+        let client = MockHTTPClient()
+        let barrier = CoalesceBarrier()
+
+        let recoveredJSON = #"""
+        {
+          "items": [
+            {
+              "id": "c_retry",
+              "snippet": { "title": "Recovered Coalesced Track", "channelTitle": "Band" },
+              "contentDetails": { "duration": "PT3M15S" },
+              "status": { "embeddable": true }
+            }
+          ]
+        }
+        """#
+
+        await client.enableGate()
+        await client.enqueue(
+            .failure(.quotaExceeded),
+            .success(Self.makeJSONResponse(recoveredJSON))
+        )
+
+        let service = YouTubeAPIService(
+            httpClient: client,
+            cache: cache,
+            onCoalesced: { _ in
+                await barrier.record()
+            }
+        )
+
+        let first = Task {
+            try await service.fetchTrendingTracks(regionCode: "FR")
+        }
+        await client.waitUntilGateEntered()
+
+        let second = Task {
+            try await service.fetchTrendingTracks(regionCode: "FR")
+        }
+        await barrier.waitUntilCount(1)
+        #expect(await client.requestCount() == 1)
+        #expect(await barrier.count() == 1)
+
+        await client.releaseGate()
+
+        // Verify the coalesced waiter fails with .quotaExceeded and can immediately retry even before `first` settles.
+        await #expect(throws: NetworkError.quotaExceeded) {
+            _ = try await second.value
+        }
+        // Errors are never cached, so requestCount == 1 proves single-flight inFlight coalescing (not an APICache hit).
+        #expect(await client.requestCount() == 1)
+
+        let retried = try await service.fetchTrendingTracks(regionCode: "FR")
+        #expect(retried.map(\.id) == ["c_retry"])
+        #expect(await client.requestCount() == 2)
+
+        await #expect(throws: NetworkError.quotaExceeded) {
+            _ = try await first.value
+        }
+
+        let cached = try await service.fetchTrendingTracks(regionCode: "FR")
+        #expect(cached == retried)
+        #expect(await client.requestCount() == 2)
     }
 
     @Test func failedRequestIsNotCachedAndSubsequentRetrySucceeds() async throws {
@@ -861,5 +944,36 @@ private actor MockHTTPClient: HTTPClientProtocol {
         }
 
         throw .invalidResponse
+    }
+}
+
+private actor CoalesceBarrier {
+    private var recordedCount = 0
+    private var waiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    func record() {
+        recordedCount += 1
+        var remaining: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        for waiter in waiters {
+            if recordedCount >= waiter.target {
+                waiter.continuation.resume()
+            } else {
+                remaining.append(waiter)
+            }
+        }
+        waiters = remaining
+    }
+
+    func waitUntilCount(_ target: Int) async {
+        if recordedCount >= target {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append((target: target, continuation: continuation))
+        }
+    }
+
+    func count() -> Int {
+        recordedCount
     }
 }

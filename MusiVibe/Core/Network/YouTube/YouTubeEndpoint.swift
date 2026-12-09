@@ -162,6 +162,27 @@ enum YouTubeEndpoint: Sendable {
         )
     }
 
+    /// Normalizes a 2-letter ISO region code, falling back to `"FR"` for invalid inputs.
+    static func normalizeRegionCode(_ raw: String) -> String {
+        let candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let scalars = Array(candidate.unicodeScalars)
+        guard scalars.count == 2,
+              scalars.allSatisfy({ $0.value >= 0x41 && $0.value <= 0x5A })
+        else {
+            return defaultRegionCode
+        }
+        return candidate
+    }
+
+    /// Trims a pagination token and returns `nil` when empty or whitespace-only.
+    static func normalizedPageToken(_ raw: String?) -> String? {
+        guard let raw else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private static func makeRequest(
         endpoint: String,
         queryItems: [URLQueryItem],
@@ -213,17 +234,6 @@ enum YouTubeEndpoint: Sendable {
         min(max(maxResults, maxResultsRange.lowerBound), maxResultsRange.upperBound)
     }
 
-    private static func normalizeRegionCode(_ raw: String) -> String {
-        let candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let scalars = Array(candidate.unicodeScalars)
-        guard scalars.count == 2,
-              scalars.allSatisfy({ $0.value >= 0x41 && $0.value <= 0x5A })
-        else {
-            return defaultRegionCode
-        }
-        return candidate
-    }
-
     private static func sanitizeResourceID(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.unicodeScalars.count <= maxResourceIDLength else {
@@ -242,13 +252,5 @@ enum YouTubeEndpoint: Sendable {
             }
         }
         return isValid ? trimmed : nil
-    }
-
-    private static func normalizedPageToken(_ raw: String?) -> String? {
-        guard let raw else {
-            return nil
-        }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 }

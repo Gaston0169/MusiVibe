@@ -55,6 +55,15 @@ struct RateLimiterTests {
         #expect(await limiter.availableTokens() == 2)
     }
 
+    @Test func acquireConsumesTokensWhenAvailable() async throws {
+        let clock = TestClock()
+        let limiter = RateLimiter(capacity: 5, refillPerSecond: 2, timeProvider: clock)
+
+        #expect(await limiter.availableTokens() == 5)
+        try await limiter.acquire(tokens: 1)
+        #expect(await limiter.availableTokens() == 4)
+    }
+
     @Test func acquireThrowsRateLimitedWhenRequestExceedsCapacity() async throws {
         let clock = TestClock()
         let limiter = RateLimiter(capacity: 5, refillPerSecond: 2, timeProvider: clock)

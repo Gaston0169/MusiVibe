@@ -23,6 +23,7 @@ actor URLSessionHTTPClient: HTTPClientProtocol {
     ]
 
     private let session: URLSession
+    private let ownsSession: Bool
     private let authorizer: any APIRequestAuthorizer
     private let rateLimiter: RateLimiter
 
@@ -31,9 +32,16 @@ actor URLSessionHTTPClient: HTTPClientProtocol {
         authorizer: any APIRequestAuthorizer,
         rateLimiter: RateLimiter = RateLimiter()
     ) {
+        self.ownsSession = session == nil
         self.session = session ?? Self.makeDefaultSession()
         self.authorizer = authorizer
         self.rateLimiter = rateLimiter
+    }
+
+    deinit {
+        if ownsSession {
+            session.invalidateAndCancel()
+        }
     }
 
     /// Authorizes, rate-limits, and executes `request`, converting all failures into typed `NetworkError` values.

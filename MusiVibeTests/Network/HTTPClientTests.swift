@@ -66,8 +66,8 @@ struct HTTPClientTests {
         let targetURL = try Self.makeTestURL()
         let expectedData = Data("{\"items\":[{\"id\":\"track-1\"}]}".utf8)
         let testID = UUID().uuidString
-        let invocationCount = Mutex(0)
-        let capturedRequest = Mutex<URLRequest?>(nil)
+        let invocationCount = LockedBox(0)
+        let capturedRequest = LockedBox<URLRequest?>(nil)
         let clock = TestClock()
         let rateLimiter = RateLimiter(capacity: 5, refillPerSecond: 2, timeProvider: clock)
 
@@ -111,7 +111,7 @@ struct HTTPClientTests {
 
     @Test func http403QuotaExceededAndDailyLimitMapToQuotaExceeded() async throws {
         let targetURL = try Self.makeTestURL()
-        let reasons = ["quotaExceeded", "dailyLimitExceeded", "userRateLimitExceeded"]
+        let reasons = ["quotaExceeded", "QUOTAEXCEEDED", "dailyLimitExceeded", "userRateLimitExceeded"]
 
         for reason in reasons {
             let testID = UUID().uuidString
@@ -310,7 +310,7 @@ struct HTTPClientTests {
     @Test func unauthorizedOrDisallowedHostFailsBeforeNetworkAndRateLimiter() async throws {
         let validURL = try Self.makeTestURL()
         let missingKeyTestID = UUID().uuidString
-        let missingKeyStubCalls = Mutex(0)
+        let missingKeyStubCalls = LockedBox(0)
         let missingKeyRateLimiter = RateLimiter(capacity: 5, refillPerSecond: 2, timeProvider: TestClock())
         let missingKeySession = makeTestSession(testID: missingKeyTestID) { _ in
             missingKeyStubCalls.withLock { $0 += 1 }
@@ -335,7 +335,7 @@ struct HTTPClientTests {
 
         let evilURL = try Self.makeTestURL("https://evil.example.com/v3")
         let disallowedTestID = UUID().uuidString
-        let disallowedStubCalls = Mutex(0)
+        let disallowedStubCalls = LockedBox(0)
         let disallowedRateLimiter = RateLimiter(capacity: 5, refillPerSecond: 2, timeProvider: TestClock())
         let disallowedSession = makeTestSession(testID: disallowedTestID) { _ in
             disallowedStubCalls.withLock { $0 += 1 }
@@ -367,7 +367,7 @@ struct HTTPClientTests {
     @Test func preCancelledTaskFailsBeforeAuthorizingRateLimitingOrNetworking() async throws {
         let targetURL = try Self.makeTestURL()
         let testID = UUID().uuidString
-        let stubCalls = Mutex(0)
+        let stubCalls = LockedBox(0)
         let rateLimiter = RateLimiter(capacity: 5, refillPerSecond: 2, timeProvider: TestClock())
         let session = makeTestSession(testID: testID) { _ in
             stubCalls.withLock { $0 += 1 }
@@ -496,6 +496,20 @@ private final class StubURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+}
+
+private final class LockedBox<Value: Sendable>: Sendable {
+    private let storage: Mutex<Value>
+
+    init(_ initialValue: Value) {
+        self.storage = Mutex(initialValue)
+    }
+
+    func withLock<Result: Sendable, E: Error>(
+        _ body: (inout sending Value) throws(E) -> sending Result
+    ) throws(E) -> sending Result {
+        try storage.withLock(body)
+    }
 }
 
 private actor CancellationGate {

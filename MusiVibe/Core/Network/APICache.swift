@@ -196,7 +196,8 @@ actor APICache {
                 try data.write(to: fileURL, options: [.atomic])
             }
         } catch {
-            // Disk persistence is best-effort; memory remains populated.
+            // Disk persistence is best-effort; remove any stale file so disk cannot serve an older value.
+            deleteDiskFile(forKey: key)
         }
     }
 
