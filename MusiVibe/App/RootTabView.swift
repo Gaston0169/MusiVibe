@@ -81,14 +81,12 @@ struct RootTabView: View {
         if !container.isAPIKeyConfigured {
             apiKeyMissingFeedback
         } else {
-            StateFeedbackView(
-                .empty(
-                    symbol: AppTab.discover.symbolName,
-                    titleKey: "state.discover.empty.title",
-                    messageKey: "state.discover.empty.message",
-                    actionTitleKey: "action.open_search",
-                    action: { openQuickSearchWithMotion() }
-                )
+            DiscoverView(
+                viewModel: container.discoverViewModel,
+                libraryViewModel: container.libraryViewModel,
+                playerCoordinator: container.playerCoordinator,
+                catalogService: container.catalogService,
+                onOpenSearch: { openQuickSearchWithMotion() }
             )
         }
     }

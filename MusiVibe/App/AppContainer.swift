@@ -11,6 +11,7 @@ final class AppContainer {
     let modelContainer: ModelContainer
     let libraryRepository: any LibraryRepositoryProtocol
     let libraryViewModel: LibraryViewModel
+    let discoverViewModel: DiscoverViewModel
     let musicSearchViewModel: MusicSearchViewModel
     let playerCoordinator: PlayerCoordinator
     let artworkColorExtractor: ArtworkColorExtractor
@@ -24,6 +25,7 @@ final class AppContainer {
         catalogService: (any MusicCatalogService)? = nil,
         modelContainer: ModelContainer? = nil,
         libraryRepository: (any LibraryRepositoryProtocol)? = nil,
+        discoverViewModel: DiscoverViewModel? = nil,
         musicSearchViewModel: MusicSearchViewModel? = nil,
         playerCoordinator: PlayerCoordinator? = nil,
         artworkColorExtractor: ArtworkColorExtractor? = nil
@@ -37,6 +39,9 @@ final class AppContainer {
         let resolvedRepository = libraryRepository
             ?? SwiftDataLibraryRepository(modelContext: resolvedContainer.mainContext)
         let resolvedLibraryViewModel = LibraryViewModel(repository: resolvedRepository)
+        let resolvedDiscoverViewModel = discoverViewModel ?? DiscoverViewModel(
+            catalogService: resolvedCatalogService
+        )
         let resolvedMusicSearchViewModel = musicSearchViewModel ?? MusicSearchViewModel(
             catalogService: resolvedCatalogService,
             libraryRepository: resolvedRepository
@@ -57,6 +62,7 @@ final class AppContainer {
         self.modelContainer = resolvedContainer
         self.libraryRepository = resolvedRepository
         self.libraryViewModel = resolvedLibraryViewModel
+        self.discoverViewModel = resolvedDiscoverViewModel
         self.musicSearchViewModel = resolvedMusicSearchViewModel
         self.playerCoordinator = resolvedPlayerCoordinator
         self.artworkColorExtractor = artworkColorExtractor ?? ArtworkColorExtractor()

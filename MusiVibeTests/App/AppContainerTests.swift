@@ -269,6 +269,53 @@ struct AppContainerTests {
         #expect(container.playerCoordinator.isPlayerExpanded == true)
         _ = RootTabView(container: container)
     }
+
+    @MainActor
+    @Test func appContainerWiresDefaultAndInjectedDiscoverViewModel() async throws {
+        let authorizer = SecretsConfigAuthorizer(
+            infoDictionary: ["YOUTUBE_API_KEY": "TEST_YOUTUBE_API_KEY_VALUE"],
+            bundleIdentifier: "com.musivibe.ios"
+        )
+        let stubTrack = Track(
+            id: "discover-container-track-1",
+            title: "Trending Hit",
+            artistName: "Trending Artist",
+            source: .youTube(videoID: "trendVid001")
+        )
+        let mockService = MockMusicCatalogService(stubbedTracks: [stubTrack])
+
+        let defaultContainer = AppContainer(
+            authorizer: authorizer,
+            catalogService: mockService
+        )
+        defer {
+            defaultContainer.discoverViewModel.tearDown()
+            defaultContainer.playerCoordinator.tearDown()
+        }
+
+        #expect(defaultContainer.discoverViewModel.phase == .idle)
+        #expect(defaultContainer.discoverViewModel.moods == MoodCategory.defaults)
+        await defaultContainer.discoverViewModel.refresh()
+        #expect(defaultContainer.discoverViewModel.phase == .loaded)
+        #expect(defaultContainer.discoverViewModel.trendingTracks == [stubTrack])
+        #expect(await mockService.trendingCallCount == 1)
+
+        let injectedDiscoverViewModel = DiscoverViewModel(
+            catalogService: mockService,
+            regionCode: "US"
+        )
+        defer { injectedDiscoverViewModel.tearDown() }
+
+        let injectedContainer = AppContainer(
+            authorizer: authorizer,
+            catalogService: mockService,
+            discoverViewModel: injectedDiscoverViewModel
+        )
+        defer { injectedContainer.playerCoordinator.tearDown() }
+
+        #expect(injectedContainer.discoverViewModel === injectedDiscoverViewModel)
+        #expect(injectedContainer.discoverViewModel.regionCode == "US")
+    }
 }
 
 @MainActor
