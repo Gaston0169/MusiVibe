@@ -1,0 +1,700 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import MusiVibe
+
+@Suite("MusicSearchViewModelTests")
+@MainActor
+struct MusicSearchViewModelTests {
+    private struct SearchCall: Equatable, Hashable, Sendable {
+        let query: String
+        let scope: SearchScope
+        let pageToken: String?
+    }
+
+    private actor MockCatalogService: MusicCatalogService {
+        private(set) var searchCalls: [SearchCall] = []
+        private var responses: [SearchCall: Result<YouTubeSearchPage, NetworkError>] = [:]
+
+        private var gatedQueries: Set<String> = []
+        private var startedGatedQueries: Set<String> = []
+        private var gateContinuations: [String: CheckedContinuation<Void, Never>] = [:]
+        private var startWaiters: [String: CheckedContinuation<Void, Never>] = [:]
+
+        func setResponse(
+            _ response: Result<YouTubeSearchPage, NetworkError>,
+            forQuery query: String,
+            scope: SearchScope,
+            pageToken: String? = nil
+        ) {
+            responses[SearchCall(query: query, scope: scope, pageToken: pageToken)] = response
+        }
+
+        func gate(query: String) {
+            gatedQueries.insert(query)
+        }
+
+        func waitUntilStarted(query: String) async {
+            if startedGatedQueries.contains(query) {
+                return
+            }
+            await withCheckedContinuation { continuation in
+                startWaiters[query] = continuation
+            }
+        }
+
+        func releaseGate(query: String) {
+            gatedQueries.remove(query)
+            if let continuation = gateContinuations.removeValue(forKey: query) {
+                continuation.resume()
+            }
+        }
+
+        func search(
+            query: String,
+            scope: SearchScope,
+            pageToken: String?
+        ) async throws(NetworkError) -> YouTubeSearchPage {
+            let call = SearchCall(query: query, scope: scope, pageToken: pageToken)
+            searchCalls.append(call)
+
+            if gatedQueries.contains(query) {
+                startedGatedQueries.insert(query)
+                if let waiter = startWaiters.removeValue(forKey: query) {
+                    waiter.resume()
+                }
+                await withCheckedContinuation { continuation in
+                    gateContinuations[query] = continuation
+                }
+            }
+
+            let result = responses[call] ?? .success(YouTubeSearchPage())
+            switch result {
+            case .success(let page):
+                return page
+            case .failure(let error):
+                throw error
+            }
+        }
+
+        func fetchTrendingTracks(regionCode: String) async throws(NetworkError) -> [Track] {
+            []
+        }
+
+        func fetchMoodTracks(mood: MoodCategory) async throws(NetworkError) -> [Track] {
+            []
+        }
+
+        func fetchArtistDetail(channelID: String) async throws(NetworkError) -> ArtistDetail {
+            ArtistDetail(artist: Artist(id: channelID, name: "Stub Artist"))
+        }
+
+        func fetchPlaylistTracks(playlistID: String) async throws(NetworkError) -> [Track] {
+            []
+        }
+    }
+
+    private struct Harness {
+        let container: ModelContainer
+        let clock: TestClock
+        let repository: SwiftDataLibraryRepository
+        let catalog: MockCatalogService
+        let viewModel: MusicSearchViewModel
+    }
+
+    private func makeHarness(
+        debounceDuration: Duration = .zero
+    ) throws -> Harness {
+        let container = try ModelContainerFactory.makeInMemory()
+        let clock = TestClock(initialDate: Date(timeIntervalSince1970: 1_734_000_000))
+        let repository = SwiftDataLibraryRepository(
+            modelContext: container.mainContext,
+            timeProvider: clock
+        )
+        let catalog = MockCatalogService()
+        let viewModel = MusicSearchViewModel(
+            catalogService: catalog,
+            libraryRepository: repository,
+            debounceDuration: debounceDuration
+        )
+        return Harness(
+            container: container,
+            clock: clock,
+            repository: repository,
+            catalog: catalog,
+            viewModel: viewModel
+        )
+    }
+
+    private func makeTrack(id: String, title: String? = nil) -> Track {
+        Track(
+            id: id,
+            title: title ?? "Track \(id)",
+            artistName: "Artist \(id)",
+            durationSeconds: 195,
+            source: .youTube(videoID: id)
+        )
+    }
+
+    private func makeArtist(id: String, name: String? = nil) -> Artist {
+        Artist(id: id, name: name ?? "Artist \(id)")
+    }
+
+    private func makePlaylist(id: String, title: String? = nil) -> MusicPlaylist {
+        MusicPlaylist(
+            id: id,
+            title: title ?? "Playlist \(id)",
+            subtitle: "Curator",
+            trackCount: 12,
+            origin: .youTube(playlistID: id)
+        )
+    }
+
+    private func waitUntil(
+        timeoutMilliseconds: Int = 2_000,
+        condition: () -> Bool
+    ) async -> Bool {
+        let attempts = max(1, timeoutMilliseconds / 5)
+        for _ in 0..<attempts {
+            if condition() {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return condition()
+    }
+
+    // MARK: - 1. Quota Discipline: Typing = 0 API Calls + Local Debounce
+
+    @Test func typingSequentialQueriesTriggersZeroAPICallsAndDebouncesLocalSuggestions() async throws {
+        let harness = try makeHarness(debounceDuration: .milliseconds(30))
+        try harness.repository.recordSearch(query: "Daft Punk")
+        harness.clock.advance(by: 10)
+        try harness.repository.recordSearch(query: "David Bowie")
+        harness.clock.advance(by: 10)
+        try harness.repository.recordSearch(query: "Énergie Mix")
+
+        harness.viewModel.loadSearchHistory()
+        #expect(harness.viewModel.recentSearches.count == 3)
+        #expect(harness.viewModel.filteredSuggestions.count == 3)
+
+        for partial in ["d", "da", "daf", "daft punk"] {
+            harness.viewModel.queryText = partial
+            harness.viewModel.onQueryTextChanged()
+        }
+
+        let matchedDaft = await waitUntil {
+            harness.viewModel.filteredSuggestions.map(\.displayQuery) == ["Daft Punk"]
+        }
+        #expect(matchedDaft == true)
+        #expect(harness.viewModel.isShowingSuggestions == true)
+        #expect(harness.viewModel.phase == .idle)
+        #expect(await harness.catalog.searchCalls.isEmpty)
+
+        harness.viewModel.queryText = "ener"
+        harness.viewModel.onQueryTextChanged()
+
+        let matchedAccent = await waitUntil {
+            harness.viewModel.filteredSuggestions.map(\.displayQuery) == ["Énergie Mix"]
+        }
+        #expect(matchedAccent == true)
+        #expect(await harness.catalog.searchCalls.isEmpty)
+
+        harness.viewModel.tearDown()
+    }
+
+    // MARK: - 2. Clearing Query Resets State With 0 API Calls
+
+    @Test func clearingQueryTextResetsToIdleAndRestoresRecentSearchesWithZeroAPICalls() async throws {
+        let harness = try makeHarness()
+        try harness.repository.recordSearch(query: "Justice")
+        harness.viewModel.loadSearchHistory()
+
+        let page = YouTubeSearchPage(
+            tracks: [makeTrack(id: "v1")],
+            artists: [makeArtist(id: "c1", name: "Daft Punk")],
+            playlists: [makePlaylist(id: "pl1")],
+            nextPageToken: "tok-2"
+        )
+        await harness.catalog.setResponse(.success(page), forQuery: "Daft Punk", scope: .all)
+
+        harness.viewModel.queryText = "Daft Punk"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(await harness.catalog.searchCalls.count == 1)
+
+        harness.viewModel.queryText = "   \t "
+        harness.viewModel.onQueryTextChanged()
+
+        #expect(harness.viewModel.phase == .idle)
+        #expect(harness.viewModel.submittedQuery == nil)
+        #expect(harness.viewModel.displayedTracks.isEmpty)
+        #expect(harness.viewModel.displayedArtists.isEmpty)
+        #expect(harness.viewModel.displayedPlaylists.isEmpty)
+        #expect(harness.viewModel.hasDisplayedResults == false)
+        #expect(harness.viewModel.topResult == nil)
+        #expect(harness.viewModel.canLoadMore == false)
+        #expect(harness.viewModel.isShowingSuggestions == false)
+        #expect(harness.viewModel.filteredSuggestions == harness.viewModel.recentSearches)
+        #expect(await harness.catalog.searchCalls.count == 1)
+    }
+
+    // MARK: - 3. Submit Validation, Sanitization, History Recording, Results & Top Result
+
+    @Test func submitSearchSanitizesRejectsShortInputRecordsHistoryAndLoadsResults() async throws {
+        let harness = try makeHarness()
+        #expect(harness.viewModel.isSearchPresented == false)
+        harness.viewModel.requestSearchFocus()
+        #expect(harness.viewModel.isSearchPresented == true)
+
+        harness.viewModel.queryText = "   "
+        harness.viewModel.submitSearch()
+        #expect(harness.viewModel.inlineValidationKey == "search.error.too_short.message")
+        #expect(harness.viewModel.phase == .idle)
+        #expect(await harness.catalog.searchCalls.isEmpty)
+
+        harness.viewModel.queryText = "a"
+        harness.viewModel.submitSearch()
+        #expect(harness.viewModel.inlineValidationKey == "search.error.too_short.message")
+        #expect(await harness.catalog.searchCalls.isEmpty)
+
+        let artist = makeArtist(id: "ch-dp", name: "Daft Punk")
+        let track = makeTrack(id: "trk-1", title: "Around the World")
+        let playlist = makePlaylist(id: "pl-1", title: "Discovery Essentials")
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [track], artists: [artist], playlists: [playlist])),
+            forQuery: "Daft Punk",
+            scope: .all
+        )
+
+        harness.viewModel.queryText = "  Daft   Punk \n "
+        harness.viewModel.submitSearch()
+
+        #expect(harness.viewModel.inlineValidationKey == nil)
+        #expect(harness.viewModel.queryText == "Daft Punk")
+        #expect(harness.viewModel.submittedQuery == "Daft Punk")
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+
+        #expect(harness.viewModel.displayedTracks == [track])
+        #expect(harness.viewModel.displayedArtists == [artist])
+        #expect(harness.viewModel.displayedPlaylists == [playlist])
+        #expect(harness.viewModel.hasDisplayedResults == true)
+        #expect(harness.viewModel.topResult == .artist(artist))
+        #expect(harness.viewModel.isShowingSuggestions == false)
+
+        let storedHistory = try harness.repository.fetchSearchHistory()
+        #expect(storedHistory.map(\.displayQuery) == ["Daft Punk"])
+        #expect(harness.viewModel.recentSearches.map(\.displayQuery) == ["Daft Punk"])
+
+        // Re-submitting the exact same query in an already loaded scope triggers 0 extra API calls.
+        harness.viewModel.queryText = "daft punk"
+        harness.viewModel.submitSearch()
+        #expect(harness.viewModel.phase == .loaded)
+        #expect(await harness.catalog.searchCalls.count == 1)
+
+        // When `.all` returns tracks without artists, `topResult` falls back to the first track.
+        let trackOnly = makeTrack(id: "trk-only", title: "Genesis")
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [trackOnly], artists: [], playlists: [])),
+            forQuery: "Justice",
+            scope: .all
+        )
+        harness.viewModel.queryText = "Justice"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil { harness.viewModel.displayedTracks == [trackOnly] } == true)
+        #expect(harness.viewModel.topResult == .track(trackOnly))
+    }
+
+    // MARK: - 4. Scope Switching After `.all` = 0 Additional API Calls
+
+    @Test func switchingScopeAfterAllFiltersLocallyWithZeroAdditionalAPICalls() async throws {
+        let harness = try makeHarness()
+        let track = makeTrack(id: "t1")
+        let artist = makeArtist(id: "a1")
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [track], artists: [artist], playlists: [], nextPageToken: "all-next")),
+            forQuery: "French Touch",
+            scope: .all
+        )
+
+        harness.viewModel.queryText = "French Touch"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(await harness.catalog.searchCalls.count == 1)
+        #expect(harness.viewModel.canLoadMore == true)
+        #expect(harness.viewModel.canRunTargetedScopeSearch == false)
+
+        harness.viewModel.selectedScope = .tracks
+        #expect(harness.viewModel.displayedTracks == [track])
+        #expect(harness.viewModel.displayedArtists.isEmpty)
+        #expect(harness.viewModel.displayedPlaylists.isEmpty)
+        #expect(harness.viewModel.topResult == nil)
+        #expect(harness.viewModel.canLoadMore == false)
+        #expect(harness.viewModel.canRunTargetedScopeSearch == false)
+
+        harness.viewModel.selectedScope = .artists
+        #expect(harness.viewModel.displayedTracks.isEmpty)
+        #expect(harness.viewModel.displayedArtists == [artist])
+        #expect(harness.viewModel.displayedPlaylists.isEmpty)
+        #expect(harness.viewModel.canRunTargetedScopeSearch == false)
+
+        harness.viewModel.selectedScope = .playlists
+        #expect(harness.viewModel.displayedTracks.isEmpty)
+        #expect(harness.viewModel.displayedArtists.isEmpty)
+        #expect(harness.viewModel.displayedPlaylists.isEmpty)
+        #expect(harness.viewModel.hasDisplayedResults == false)
+        #expect(harness.viewModel.canRunTargetedScopeSearch == true)
+
+        #expect(await harness.catalog.searchCalls.count == 1)
+    }
+
+    // MARK: - 5. Targeted Scope Search on Empty Filtered Scope
+
+    @Test func searchCurrentScopeTargetedFetchesScopedResultsWithoutDiscardingAllCache() async throws {
+        let harness = try makeHarness()
+        let track = makeTrack(id: "t1")
+        let playlist = makePlaylist(id: "pl-targeted", title: "French Touch Classics")
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [track], artists: [], playlists: [])),
+            forQuery: "French Touch",
+            scope: .all
+        )
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [], artists: [], playlists: [playlist], nextPageToken: "pl-p2")),
+            forQuery: "French Touch",
+            scope: .playlists
+        )
+
+        harness.viewModel.queryText = "French Touch"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+
+        harness.viewModel.selectedScope = .playlists
+        #expect(harness.viewModel.canRunTargetedScopeSearch == true)
+
+        harness.viewModel.searchCurrentScopeTargeted()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded && !harness.viewModel.displayedPlaylists.isEmpty } == true)
+
+        let calls = await harness.catalog.searchCalls
+        #expect(calls == [
+            SearchCall(query: "French Touch", scope: .all, pageToken: nil),
+            SearchCall(query: "French Touch", scope: .playlists, pageToken: nil)
+        ])
+        #expect(harness.viewModel.displayedPlaylists == [playlist])
+        #expect(harness.viewModel.canRunTargetedScopeSearch == false)
+        #expect(harness.viewModel.canLoadMore == true)
+
+        // Switching back to `.all` restores cached `.all` results with 0 extra API calls.
+        harness.viewModel.selectedScope = .all
+        #expect(harness.viewModel.displayedTracks == [track])
+        #expect(await harness.catalog.searchCalls.count == 2)
+    }
+
+    // MARK: - 6. Pagination (`loadMore`) Deduplication & Termination
+
+    @Test func loadMoreAppendsDeduplicatedResultsPreservingOrderAndStopsWhenNextPageTokenIsNil() async throws {
+        let harness = try makeHarness()
+        let t1 = makeTrack(id: "t1")
+        let t2 = makeTrack(id: "t2")
+        let t3 = makeTrack(id: "t3")
+        let a1 = makeArtist(id: "a1")
+        let a2 = makeArtist(id: "a2")
+        let p1 = makePlaylist(id: "p1")
+        let p2 = makePlaylist(id: "p2")
+
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(
+                tracks: [t1, t2],
+                artists: [a1],
+                playlists: [p1],
+                nextPageToken: "token-page-2"
+            )),
+            forQuery: "Synthwave",
+            scope: .all,
+            pageToken: nil
+        )
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(
+                tracks: [t2, t3, t3],
+                artists: [a1, a2],
+                playlists: [p1, p2],
+                nextPageToken: nil
+            )),
+            forQuery: "Synthwave",
+            scope: .all,
+            pageToken: "token-page-2"
+        )
+
+        harness.viewModel.queryText = "Synthwave"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(harness.viewModel.canLoadMore == true)
+
+        harness.viewModel.loadMore()
+        #expect(await waitUntil { !harness.viewModel.isLoadingMore && harness.viewModel.displayedTracks.count == 3 } == true)
+
+        #expect(harness.viewModel.displayedTracks.map(\.id) == ["t1", "t2", "t3"])
+        #expect(harness.viewModel.displayedArtists.map(\.id) == ["a1", "a2"])
+        #expect(harness.viewModel.displayedPlaylists.map(\.id) == ["p1", "p2"])
+        #expect(harness.viewModel.canLoadMore == false)
+        #expect(harness.viewModel.paginationErrorKey == nil)
+
+        // Calling `loadMore()` after `nextPageToken` becomes nil does nothing.
+        harness.viewModel.loadMore()
+        #expect(await harness.catalog.searchCalls.count == 2)
+    }
+
+    // MARK: - 7. Error Handling, Retry & Pagination Error Resilience
+
+    @Test func networkErrorsMapCleanlyAndPaginationErrorPreservesLoadedResults() async throws {
+        let harness = try makeHarness()
+
+        // Quota exceeded
+        await harness.catalog.setResponse(.failure(.quotaExceeded), forQuery: "Quota Test", scope: .all)
+        harness.viewModel.queryText = "Quota Test"
+        harness.viewModel.submitSearch()
+        let quotaFailed = await waitUntil {
+            harness.viewModel.phase == .failed(
+                ErrorPresentation(
+                    titleKey: "error.quota.title",
+                    messageKey: "error.quota.message",
+                    isRetryable: false
+                )
+            )
+        }
+        #expect(quotaFailed == true)
+
+        // Offline -> retry succeeds
+        await harness.catalog.setResponse(.failure(.offline), forQuery: "Retry Test", scope: .all)
+        harness.viewModel.queryText = "Retry Test"
+        harness.viewModel.submitSearch()
+        let offlineFailed = await waitUntil {
+            harness.viewModel.phase == .failed(
+                ErrorPresentation(
+                    titleKey: "error.offline.title",
+                    messageKey: "error.offline.message",
+                    isRetryable: true
+                )
+            )
+        }
+        #expect(offlineFailed == true)
+
+        let page1 = YouTubeSearchPage(
+            tracks: [makeTrack(id: "ok-1")],
+            nextPageToken: "page-2-token"
+        )
+        await harness.catalog.setResponse(.success(page1), forQuery: "Retry Test", scope: .all)
+        harness.viewModel.retry()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(harness.viewModel.displayedTracks.map(\.id) == ["ok-1"])
+
+        // Pagination failure preserves already-loaded tracks and surfaces `paginationErrorKey`
+        await harness.catalog.setResponse(
+            .failure(.timeout),
+            forQuery: "Retry Test",
+            scope: .all,
+            pageToken: "page-2-token"
+        )
+        harness.viewModel.loadMore()
+        #expect(await waitUntil { !harness.viewModel.isLoadingMore && harness.viewModel.paginationErrorKey != nil } == true)
+        #expect(harness.viewModel.phase == .loaded)
+        #expect(harness.viewModel.displayedTracks.map(\.id) == ["ok-1"])
+        #expect(harness.viewModel.paginationErrorKey == "error.timeout.message")
+        #expect(harness.viewModel.canLoadMore == true)
+
+        harness.viewModel.dismissPaginationError()
+        #expect(harness.viewModel.paginationErrorKey == nil)
+
+        // Rate limited & missing API key
+        await harness.catalog.setResponse(.failure(.rateLimited(retryAfterSeconds: 30)), forQuery: "Rate Test", scope: .all)
+        harness.viewModel.queryText = "Rate Test"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil {
+            harness.viewModel.phase == .failed(
+                ErrorPresentation(
+                    titleKey: "error.rate_limited.title",
+                    messageKey: "error.rate_limited.message",
+                    isRetryable: true
+                )
+            )
+        } == true)
+
+        await harness.catalog.setResponse(.failure(.security(.missingAPIKey)), forQuery: "Key Test", scope: .all)
+        harness.viewModel.queryText = "Key Test"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil {
+            harness.viewModel.phase == .failed(
+                ErrorPresentation(
+                    titleKey: "state.api_key_missing.title",
+                    messageKey: "state.api_key_missing.message",
+                    isRetryable: false
+                )
+            )
+        } == true)
+    }
+
+    // MARK: - 8. Concurrent Submission Cancellation & Stale Response Protection
+
+    @Test func rapidSequentialSubmissionsCancelFirstSearchAndIgnoreStaleResponse() async throws {
+        let harness = try makeHarness()
+        let staleTrack = makeTrack(id: "stale-1", title: "Stale")
+        let freshTrack = makeTrack(id: "fresh-1", title: "Fresh")
+
+        await harness.catalog.gate(query: "First Query")
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [staleTrack])),
+            forQuery: "First Query",
+            scope: .all
+        )
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [freshTrack])),
+            forQuery: "Second Query",
+            scope: .all
+        )
+
+        harness.viewModel.queryText = "First Query"
+        harness.viewModel.submitSearch()
+        await harness.catalog.waitUntilStarted(query: "First Query")
+        #expect(harness.viewModel.phase == .loading)
+
+        harness.viewModel.queryText = "Second Query"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil {
+            harness.viewModel.phase == .loaded && harness.viewModel.displayedTracks.map(\.id) == ["fresh-1"]
+        } == true)
+
+        // Release the stale in-flight request and ensure it cannot overwrite the newer search results.
+        await harness.catalog.releaseGate(query: "First Query")
+        try? await Task.sleep(for: .milliseconds(30))
+
+        #expect(harness.viewModel.submittedQuery == "Second Query")
+        #expect(harness.viewModel.phase == .loaded)
+        #expect(harness.viewModel.displayedTracks.map(\.id) == ["fresh-1"])
+
+        // Also ensure a stale failure never overwrites a newer succeeded search.
+        await harness.catalog.gate(query: "Stale Error")
+        await harness.catalog.setResponse(.failure(.offline), forQuery: "Stale Error", scope: .all)
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [freshTrack])),
+            forQuery: "Third Query",
+            scope: .all
+        )
+
+        harness.viewModel.queryText = "Stale Error"
+        harness.viewModel.submitSearch()
+        await harness.catalog.waitUntilStarted(query: "Stale Error")
+
+        harness.viewModel.queryText = "Third Query"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded && harness.viewModel.submittedQuery == "Third Query" } == true)
+
+        await harness.catalog.releaseGate(query: "Stale Error")
+        try? await Task.sleep(for: .milliseconds(30))
+
+        #expect(harness.viewModel.phase == .loaded)
+        #expect(harness.viewModel.displayedTracks.map(\.id) == ["fresh-1"])
+    }
+
+    // MARK: - 9. Search History Mutations Persist in SwiftData
+
+    @Test func selectSuggestionRemoveItemAndClearSearchHistoryPersistInSwiftData() async throws {
+        let harness = try makeHarness()
+        try harness.repository.recordSearch(query: "Daft Punk")
+        harness.clock.advance(by: 10)
+        try harness.repository.recordSearch(query: "Justice")
+        harness.clock.advance(by: 10)
+        try harness.repository.recordSearch(query: "Kavinsky")
+
+        harness.viewModel.loadSearchHistory()
+        #expect(harness.viewModel.recentSearches.map(\.displayQuery) == ["Kavinsky", "Justice", "Daft Punk"])
+
+        let justiceItem = try #require(
+            harness.viewModel.recentSearches.first { $0.normalizedQuery == "justice" }
+        )
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [makeTrack(id: "j1")])),
+            forQuery: "Justice",
+            scope: .all
+        )
+        harness.clock.advance(by: 10)
+        harness.viewModel.selectSuggestion(justiceItem)
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(harness.viewModel.submittedQuery == "Justice")
+        #expect(harness.viewModel.recentSearches.first?.displayQuery == "Justice")
+
+        let daftItem = try #require(
+            harness.viewModel.recentSearches.first { $0.normalizedQuery == "daft punk" }
+        )
+        harness.viewModel.removeSearchHistoryItem(daftItem)
+        #expect(harness.viewModel.recentSearches.map(\.normalizedQuery) == ["justice", "kavinsky"])
+        #expect(try harness.repository.fetchSearchHistory().map(\.normalizedQuery) == ["justice", "kavinsky"])
+
+        harness.viewModel.clearSearchHistory()
+        #expect(harness.viewModel.recentSearches.isEmpty)
+        #expect(harness.viewModel.filteredSuggestions.isEmpty)
+        #expect(try harness.repository.fetchSearchHistory().isEmpty)
+
+        harness.viewModel.tearDown()
+    }
+
+    // MARK: - 10. Exhaustive `NetworkErrorMessageResolver` Coverage
+
+    @Test func networkErrorMessageResolverCoversAllNetworkErrorVariants() {
+        #expect(
+            NetworkErrorMessageResolver.resolve(.offline)
+                == ErrorPresentation(titleKey: "error.offline.title", messageKey: "error.offline.message", isRetryable: true)
+        )
+        #expect(
+            NetworkErrorMessageResolver.resolve(.timeout)
+                == ErrorPresentation(titleKey: "error.timeout.title", messageKey: "error.timeout.message", isRetryable: true)
+        )
+        #expect(
+            NetworkErrorMessageResolver.resolve(.quotaExceeded)
+                == ErrorPresentation(titleKey: "error.quota.title", messageKey: "error.quota.message", isRetryable: false)
+        )
+        #expect(
+            NetworkErrorMessageResolver.resolve(.rateLimited(retryAfterSeconds: nil))
+                == ErrorPresentation(titleKey: "error.rate_limited.title", messageKey: "error.rate_limited.message", isRetryable: true)
+        )
+        #expect(
+            NetworkErrorMessageResolver.resolve(.rateLimited(retryAfterSeconds: 45))
+                == ErrorPresentation(titleKey: "error.rate_limited.title", messageKey: "error.rate_limited.message", isRetryable: true)
+        )
+        #expect(
+            NetworkErrorMessageResolver.resolve(.security(.missingAPIKey))
+                == ErrorPresentation(titleKey: "state.api_key_missing.title", messageKey: "state.api_key_missing.message", isRetryable: false)
+        )
+        #expect(
+            NetworkErrorMessageResolver.resolve(.security(.missingBundleIdentifier))
+                == ErrorPresentation(titleKey: "state.api_key_missing.title", messageKey: "state.api_key_missing.message", isRetryable: false)
+        )
+        #expect(
+            NetworkErrorMessageResolver.resolve(.security(.emptyInput))
+                == ErrorPresentation(titleKey: "search.error.too_short.title", messageKey: "search.error.too_short.message", isRetryable: false)
+        )
+        #expect(
+            NetworkErrorMessageResolver.resolve(.security(.inputTooShort(minimum: 2)))
+                == ErrorPresentation(titleKey: "search.error.too_short.title", messageKey: "search.error.too_short.message", isRetryable: false)
+        )
+
+        let generic = ErrorPresentation(
+            titleKey: "error.generic.title",
+            messageKey: "error.generic.message",
+            isRetryable: true
+        )
+        let genericErrors: [NetworkError] = [
+            .cancelled,
+            .security(.invalidURL),
+            .security(.insecureScheme("http")),
+            .security(.credentialsNotAllowed),
+            .security(.disallowedHost("example.com")),
+            .security(.disallowedPort(8080)),
+            .httpStatus(code: 500, message: "Internal Server Error"),
+            .invalidResponse,
+            .decodingFailed
+        ]
+        for error in genericErrors {
+            #expect(NetworkErrorMessageResolver.resolve(error) == generic)
+        }
+    }
+}
