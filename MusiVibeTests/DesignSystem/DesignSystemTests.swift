@@ -89,8 +89,8 @@ struct DesignSystemTests {
         _ = StateFeedbackView(
             .empty(
                 symbol: "music.note.list",
-                titleKey: "state.library.empty.title",
-                messageKey: "state.library.empty.message"
+                titleKey: "library.playlists.empty.title",
+                messageKey: "library.playlists.empty.message"
             )
         )
         _ = StateFeedbackView(

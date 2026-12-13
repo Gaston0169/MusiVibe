@@ -9,6 +9,7 @@ struct MoodGenreGridView: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ScaledMetric(relativeTo: .headline) private var scaledBadgeSize: CGFloat = 40
 
     private var columns: [GridItem] {
         if dynamicTypeSize.isAccessibilitySize {
@@ -45,34 +46,26 @@ struct MoodGenreGridView: View {
             cornerRadius: AppMetrics.cardCornerRadius,
             style: .continuous
         )
-        let badgeShape = RoundedRectangle(
-            cornerRadius: 10,
-            style: .continuous
-        )
+        let badgeSide = min(max(scaledBadgeSize, 40), 64)
 
-        return HStack(spacing: AppMetrics.bezelControlPadding) {
-            ZStack {
-                badgeShape
-                    .fill(AppColors.brandAccent.opacity(0.14))
+        return Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                HStack(spacing: AppMetrics.bezelControlPadding) {
+                    moodBadge(mood, side: badgeSide)
+                    moodTitle(mood)
+                    disclosureChevron
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: AppMetrics.bezelControlPadding) {
+                        moodBadge(mood, side: badgeSide)
+                        Spacer(minLength: 4)
+                        disclosureChevron
+                    }
 
-                Image(systemName: mood.symbolName)
-                    .font(AppTypography.rowTitle)
-                    .foregroundStyle(AppColors.brandAccent)
+                    moodTitle(mood)
+                }
             }
-            .frame(width: 40, height: 40)
-            .accessibilityHidden(true)
-
-            Text(LocalizedStringKey(mood.titleKey))
-                .font(AppTypography.rowTitle)
-                .foregroundStyle(AppColors.labelPrimary)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(AppColors.labelSecondary)
-                .accessibilityHidden(true)
         }
         .padding(.horizontal, AppMetrics.bezelControlPadding)
         .padding(.vertical, AppMetrics.bezelControlPadding)
@@ -87,5 +80,40 @@ struct MoodGenreGridView: View {
         }
         .contentShape(tileShape)
         .accessibilityElement(children: .combine)
+    }
+
+    private func moodBadge(_ mood: MoodCategory, side: CGFloat) -> some View {
+        let badgeShape = RoundedRectangle(
+            cornerRadius: min(side * 0.25, 14),
+            style: .continuous
+        )
+        let iconPointSize = min(side * 0.45, 28)
+
+        return ZStack {
+            badgeShape
+                .fill(AppColors.brandAccent.opacity(0.14))
+
+            Image(systemName: mood.symbolName)
+                .font(.system(size: iconPointSize, weight: .semibold))
+                .foregroundStyle(AppColors.brandAccent)
+        }
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
+    }
+
+    private func moodTitle(_ mood: MoodCategory) -> some View {
+        Text(LocalizedStringKey(mood.titleKey))
+            .font(AppTypography.rowTitle)
+            .foregroundStyle(AppColors.labelPrimary)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var disclosureChevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(AppColors.labelSecondary)
+            .accessibilityHidden(true)
     }
 }

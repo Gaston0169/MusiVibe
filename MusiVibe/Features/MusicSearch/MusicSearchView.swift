@@ -11,6 +11,7 @@ struct MusicSearchView: View {
 
     @State private var trackForPlaylist: Track?
     @State private var isShowingClearHistoryConfirmation = false
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     var body: some View {
         contentBody
@@ -438,19 +439,25 @@ struct MusicSearchView: View {
     }
 
     private func standaloneValidationBanner(messageKey: String) -> some View {
-        LibraryErrorBannerRow(
+        let bannerShape = RoundedRectangle(
+            cornerRadius: AppMetrics.cardCornerRadius,
+            style: .continuous
+        )
+
+        return LibraryErrorBannerRow(
             errorKey: messageKey,
             onDismiss: { viewModel.dismissInlineValidation() }
         )
         .padding(.horizontal, AppMetrics.screenHorizontalPadding)
         .padding(.vertical, AppMetrics.bezelControlPadding)
-        .background(
-            AppColors.backgroundSecondary,
-            in: RoundedRectangle(
-                cornerRadius: AppMetrics.cardCornerRadius,
-                style: .continuous
-            )
-        )
+        .background(AppColors.backgroundSecondary, in: bannerShape)
+        .overlay {
+            if colorSchemeContrast == .increased {
+                bannerShape
+                    .strokeBorder(AppColors.labelSecondary.opacity(0.45), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
         .padding(.horizontal, AppMetrics.screenHorizontalPadding)
         .padding(.top, AppMetrics.bezelControlPadding)
     }

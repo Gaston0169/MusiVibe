@@ -299,7 +299,7 @@ struct FullScreenPlayerView: View {
 
                     Text(LocalizedStringKey(notice.messageKey))
                         .font(AppTypography.rowSubtitle)
-                        .foregroundStyle(Self.secondaryLabelColor)
+                        .foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -341,7 +341,7 @@ struct FullScreenPlayerView: View {
         .padding(.leading, 14)
         .padding(.trailing, 4)
         .padding(.vertical, 10)
-        .background(Color.white.opacity(0.12), in: shape)
+        .background(Color.black.opacity(0.45), in: shape)
         .overlay {
             if colorSchemeContrast == .increased {
                 shape

@@ -11,6 +11,7 @@ struct ArtistDetailView: View {
     @State private var viewModel: ArtistDetailViewModel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.locale) private var locale
     @State private var isBioExpanded = false
     @State private var trackForPlaylist: Track?
@@ -268,6 +269,16 @@ struct ArtistDetailView: View {
                         style: .continuous
                     )
                 )
+                .overlay {
+                    if colorSchemeContrast == .increased {
+                        RoundedRectangle(
+                            cornerRadius: AppMetrics.cardCornerRadius,
+                            style: .continuous
+                        )
+                        .strokeBorder(AppColors.labelSecondary.opacity(0.45), lineWidth: 1)
+                        .allowsHitTesting(false)
+                    }
+                }
             }
         }
     }
@@ -318,6 +329,16 @@ struct ArtistDetailView: View {
                     style: .continuous
                 )
             )
+            .overlay {
+                if colorSchemeContrast == .increased {
+                    RoundedRectangle(
+                        cornerRadius: AppMetrics.cardCornerRadius,
+                        style: .continuous
+                    )
+                    .strokeBorder(AppColors.labelSecondary.opacity(0.45), lineWidth: 1)
+                    .allowsHitTesting(false)
+                }
+            }
         }
     }
 
@@ -368,6 +389,16 @@ struct ArtistDetailView: View {
                     style: .continuous
                 )
             )
+            .overlay {
+                if colorSchemeContrast == .increased {
+                    RoundedRectangle(
+                        cornerRadius: AppMetrics.cardCornerRadius,
+                        style: .continuous
+                    )
+                    .strokeBorder(AppColors.labelSecondary.opacity(0.45), lineWidth: 1)
+                    .allowsHitTesting(false)
+                }
+            }
         }
     }
 
