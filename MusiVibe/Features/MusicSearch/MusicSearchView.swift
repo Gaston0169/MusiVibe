@@ -31,6 +31,11 @@ struct MusicSearchView: View {
             .onChange(of: viewModel.queryText) { _, _ in
                 viewModel.onQueryTextChanged()
             }
+            .onChange(of: viewModel.isSearchPresented) { _, isPresented in
+                if !isPresented {
+                    viewModel.dismissInlineValidation()
+                }
+            }
             .task {
                 viewModel.loadSearchHistory()
             }
@@ -127,7 +132,10 @@ struct MusicSearchView: View {
             List {
                 if let validationKey = viewModel.inlineValidationKey {
                     Section {
-                        SearchInlineNoticeRow(messageKey: validationKey)
+                        LibraryErrorBannerRow(
+                            errorKey: validationKey,
+                            onDismiss: { viewModel.dismissInlineValidation() }
+                        )
                     }
                 }
 
@@ -173,7 +181,10 @@ struct MusicSearchView: View {
             List {
                 if let validationKey = viewModel.inlineValidationKey {
                     Section {
-                        SearchInlineNoticeRow(messageKey: validationKey)
+                        LibraryErrorBannerRow(
+                            errorKey: validationKey,
+                            onDismiss: { viewModel.dismissInlineValidation() }
+                        )
                     }
                 }
 
@@ -252,15 +263,9 @@ struct MusicSearchView: View {
             List {
                 if let validationKey = viewModel.inlineValidationKey {
                     Section {
-                        SearchInlineNoticeRow(messageKey: validationKey)
-                    }
-                }
-
-                if let paginationErrorKey = viewModel.paginationErrorKey {
-                    Section {
                         LibraryErrorBannerRow(
-                            errorKey: paginationErrorKey,
-                            onDismiss: { viewModel.dismissPaginationError() }
+                            errorKey: validationKey,
+                            onDismiss: { viewModel.dismissInlineValidation() }
                         )
                     }
                 }
@@ -339,8 +344,15 @@ struct MusicSearchView: View {
                     }
                 }
 
-                if viewModel.canLoadMore || viewModel.isLoadingMore {
+                if viewModel.paginationErrorKey != nil || viewModel.canLoadMore || viewModel.isLoadingMore {
                     Section {
+                        if let paginationErrorKey = viewModel.paginationErrorKey {
+                            LibraryErrorBannerRow(
+                                errorKey: paginationErrorKey,
+                                onDismiss: { viewModel.dismissPaginationError() }
+                            )
+                        }
+
                         if viewModel.isLoadingMore {
                             ProgressView()
                                 .frame(
@@ -348,7 +360,7 @@ struct MusicSearchView: View {
                                     minHeight: AppMetrics.minTouchTarget,
                                     alignment: .center
                                 )
-                        } else {
+                        } else if viewModel.canLoadMore {
                             Button {
                                 viewModel.loadMore()
                             } label: {
@@ -414,18 +426,21 @@ struct MusicSearchView: View {
     }
 
     private func standaloneValidationBanner(messageKey: String) -> some View {
-        SearchInlineNoticeRow(messageKey: messageKey)
-            .padding(.horizontal, AppMetrics.screenHorizontalPadding)
-            .padding(.vertical, AppMetrics.bezelControlPadding)
-            .background(
-                AppColors.backgroundSecondary,
-                in: RoundedRectangle(
-                    cornerRadius: AppMetrics.cardCornerRadius,
-                    style: .continuous
-                )
+        LibraryErrorBannerRow(
+            errorKey: messageKey,
+            onDismiss: { viewModel.dismissInlineValidation() }
+        )
+        .padding(.horizontal, AppMetrics.screenHorizontalPadding)
+        .padding(.vertical, AppMetrics.bezelControlPadding)
+        .background(
+            AppColors.backgroundSecondary,
+            in: RoundedRectangle(
+                cornerRadius: AppMetrics.cardCornerRadius,
+                style: .continuous
             )
-            .padding(.horizontal, AppMetrics.screenHorizontalPadding)
-            .padding(.top, AppMetrics.bezelControlPadding)
+        )
+        .padding(.horizontal, AppMetrics.screenHorizontalPadding)
+        .padding(.top, AppMetrics.bezelControlPadding)
     }
 
     @ViewBuilder
@@ -472,27 +487,6 @@ struct MusicSearchView: View {
                 systemImage: "text.badge.plus"
             )
         }
-    }
-}
-
-private struct SearchInlineNoticeRow: View {
-    let messageKey: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "info.circle.fill")
-                .font(AppTypography.rowSubtitle)
-                .foregroundStyle(AppColors.brandAccent)
-                .accessibilityHidden(true)
-
-            Text(LocalizedStringKey(messageKey))
-                .font(AppTypography.rowSubtitle)
-                .foregroundStyle(AppColors.labelPrimary)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, minHeight: AppMetrics.minTouchTarget, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
 

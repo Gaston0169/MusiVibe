@@ -384,6 +384,10 @@ final class MusicSearchViewModel {
         paginationErrorKey = nil
     }
 
+    func dismissInlineValidation() {
+        inlineValidationKey = nil
+    }
+
     func tearDown() {
         debounceGeneration &+= 1
         searchGeneration &+= 1
