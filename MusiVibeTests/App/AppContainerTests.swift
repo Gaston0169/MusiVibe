@@ -16,11 +16,13 @@ struct AppContainerTests {
 
         #expect(container.selectedTab == .discover)
         #expect(container.isAPIKeyConfigured == true)
+        #expect(container.musicSearchViewModel.isSearchPresented == false)
 
         _ = RootTabView(container: container)
 
         container.openQuickSearch()
         #expect(container.selectedTab == .music)
+        #expect(container.musicSearchViewModel.isSearchPresented == true)
     }
 
     @MainActor
@@ -50,6 +52,7 @@ struct AppContainerTests {
 
             container.openQuickSearch()
             #expect(container.selectedTab == .music)
+            #expect(container.musicSearchViewModel.isSearchPresented == false)
 
             container.selectedTab = .library
             #expect(container.selectedTab == .library)

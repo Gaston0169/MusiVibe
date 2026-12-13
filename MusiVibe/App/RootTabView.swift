@@ -98,12 +98,11 @@ struct RootTabView: View {
         if !container.isAPIKeyConfigured {
             apiKeyMissingFeedback
         } else {
-            StateFeedbackView(
-                .empty(
-                    symbol: AppTab.music.symbolName,
-                    titleKey: "state.music.empty.title",
-                    messageKey: "state.music.empty.message"
-                )
+            MusicSearchView(
+                viewModel: container.musicSearchViewModel,
+                libraryViewModel: container.libraryViewModel,
+                playerCoordinator: container.playerCoordinator,
+                catalogService: container.catalogService
             )
         }
     }

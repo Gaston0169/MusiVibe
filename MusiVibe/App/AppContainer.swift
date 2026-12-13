@@ -11,6 +11,7 @@ final class AppContainer {
     let modelContainer: ModelContainer
     let libraryRepository: any LibraryRepositoryProtocol
     let libraryViewModel: LibraryViewModel
+    let musicSearchViewModel: MusicSearchViewModel
     let playerCoordinator: PlayerCoordinator
     let artworkColorExtractor: ArtworkColorExtractor
 
@@ -23,15 +24,23 @@ final class AppContainer {
         catalogService: (any MusicCatalogService)? = nil,
         modelContainer: ModelContainer? = nil,
         libraryRepository: (any LibraryRepositoryProtocol)? = nil,
+        musicSearchViewModel: MusicSearchViewModel? = nil,
         playerCoordinator: PlayerCoordinator? = nil,
         artworkColorExtractor: ArtworkColorExtractor? = nil
     ) {
+        let resolvedCatalogService = catalogService ?? YouTubeAPIService(
+            httpClient: URLSessionHTTPClient(authorizer: authorizer)
+        )
         let resolvedContainer = modelContainer
             ?? (try? ModelContainerFactory.makeInMemory())
             ?? ModelContainerFactory.makeLiveWithFallback()
         let resolvedRepository = libraryRepository
             ?? SwiftDataLibraryRepository(modelContext: resolvedContainer.mainContext)
         let resolvedLibraryViewModel = LibraryViewModel(repository: resolvedRepository)
+        let resolvedMusicSearchViewModel = musicSearchViewModel ?? MusicSearchViewModel(
+            catalogService: resolvedCatalogService,
+            libraryRepository: resolvedRepository
+        )
         let resolvedPlayerCoordinator = playerCoordinator ?? PlayerCoordinator(
             youTubeEngine: YouTubePlayerEngine(),
             directAudioEngine: AVPlayerAudioEngine(),
@@ -44,12 +53,11 @@ final class AppContainer {
         )
 
         self.authorizer = authorizer
-        self.catalogService = catalogService ?? YouTubeAPIService(
-            httpClient: URLSessionHTTPClient(authorizer: authorizer)
-        )
+        self.catalogService = resolvedCatalogService
         self.modelContainer = resolvedContainer
         self.libraryRepository = resolvedRepository
         self.libraryViewModel = resolvedLibraryViewModel
+        self.musicSearchViewModel = resolvedMusicSearchViewModel
         self.playerCoordinator = resolvedPlayerCoordinator
         self.artworkColorExtractor = artworkColorExtractor ?? ArtworkColorExtractor()
         self.libraryViewModel.load()
@@ -64,5 +72,8 @@ final class AppContainer {
 
     func openQuickSearch() {
         selectedTab = .music
+        if isAPIKeyConfigured {
+            musicSearchViewModel.requestSearchFocus()
+        }
     }
 }
