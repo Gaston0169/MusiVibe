@@ -144,13 +144,16 @@ struct RootTabView: View {
 }
 
 private extension View {
+    @MainActor
     @ViewBuilder
     func musivibeTabBarMiniPlayer<Accessory: View>(
         isEnabled: Bool,
-        @ViewBuilder content: @escaping () -> Accessory
+        @ViewBuilder content: () -> Accessory
     ) -> some View {
         if #available(iOS 26.1, *) {
-            self.tabViewBottomAccessory(isEnabled: isEnabled, content: content)
+            self.tabViewBottomAccessory(isEnabled: isEnabled) {
+                content()
+            }
         } else {
             self.tabViewBottomAccessory {
                 if isEnabled {
