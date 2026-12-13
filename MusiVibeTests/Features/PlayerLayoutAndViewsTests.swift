@@ -19,7 +19,7 @@ struct PlayerLayoutAndViewsTests {
             CGSize(width: 667, height: 375), // iPhone SE landscape
             CGSize(width: 120, height: 120), // Extreme narrow fallback
             CGSize(width: 0, height: 0),     // Zero layout pass
-            CGSize(width: -50, height: .nan) // Degenerate inputs
+            CGSize(width: -50, height: CGFloat.nan) // Degenerate inputs
         ]
 
         for size in testSizes {
