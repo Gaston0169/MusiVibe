@@ -162,7 +162,12 @@ struct AudioSessionAndNowPlayingTests {
         #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: false]) == nil)
         #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: NSNumber(value: true)]) == nil)
         #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: NSNumber(value: false)]) == nil)
-        #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: UInt(9_999)]) == nil)
+        #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: -1]) == nil)
+        #expect(AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: 1.5]) == nil)
+        #expect(
+            AudioSessionManager.parseRouteChange([AVAudioSessionRouteChangeReasonKey: UInt(9_999)])
+                == .routeChanged(.other)
+        )
     }
 
     // MARK: - AudioSessionManager Lifecycle
