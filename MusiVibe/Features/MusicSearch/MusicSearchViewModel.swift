@@ -79,7 +79,16 @@ final class MusicSearchViewModel {
     private let debounceDuration: Duration
 
     var queryText: String = ""
-    var selectedScope: SearchScope = .all
+    var selectedScope: SearchScope = .all {
+        didSet {
+            guard selectedScope != oldValue else {
+                return
+            }
+            if case .failed = phase, activePageForSelectedScope != nil {
+                phase = .loaded
+            }
+        }
+    }
     var isSearchPresented: Bool = false
 
     private(set) var submittedQuery: String? = nil
@@ -185,7 +194,6 @@ final class MusicSearchViewModel {
 
     var canRunTargetedScopeSearch: Bool {
         phase == .loaded
-            && selectedScope != .all
             && submittedQuery != nil
             && resultsByScope[selectedScope] == nil
             && !hasDisplayedResults
@@ -298,7 +306,7 @@ final class MusicSearchViewModel {
     }
 
     func searchCurrentScopeTargeted() {
-        guard let query = submittedQuery, selectedScope != .all else {
+        guard let query = submittedQuery, resultsByScope[selectedScope] == nil else {
             return
         }
         executeSearch(query: query, scope: selectedScope)
@@ -410,6 +418,11 @@ final class MusicSearchViewModel {
                     return
                 }
                 if error == .cancelled {
+                    self.phase = self.activePageForSelectedScope != nil ? .loaded : .idle
+                    return
+                }
+                if self.selectedScope != scope && self.activePageForSelectedScope != nil {
+                    self.phase = .loaded
                     return
                 }
                 self.phase = .failed(NetworkErrorMessageResolver.resolve(error))

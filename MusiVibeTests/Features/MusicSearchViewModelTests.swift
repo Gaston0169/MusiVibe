@@ -31,6 +31,7 @@ struct MusicSearchViewModelTests {
         }
 
         func gate(query: String) {
+            startedGatedQueries.remove(query)
             gatedQueries.insert(query)
         }
 
@@ -696,5 +697,193 @@ struct MusicSearchViewModelTests {
         for error in genericErrors {
             #expect(NetworkErrorMessageResolver.resolve(error) == generic)
         }
+    }
+
+    // MARK: - 11. Narrower Initial Scope -> Targeted Search on `.artists` and `.all`
+
+    @Test func submittingInTracksAllowsTargetedSearchOnArtistsAndAll() async throws {
+        let harness = try makeHarness()
+        let tracksOnlyTrack = makeTrack(id: "t-narrow", title: "Harder Better")
+        let allTrack = makeTrack(id: "t-all", title: "One More Time")
+        let allArtist = makeArtist(id: "a-all", name: "Daft Punk")
+
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [tracksOnlyTrack])),
+            forQuery: "Daft Punk",
+            scope: .tracks
+        )
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [allTrack], artists: [allArtist])),
+            forQuery: "Daft Punk",
+            scope: .all
+        )
+
+        harness.viewModel.selectedScope = .tracks
+        harness.viewModel.queryText = "Daft Punk"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(harness.viewModel.displayedTracks == [tracksOnlyTrack])
+        #expect(harness.viewModel.canRunTargetedScopeSearch == false)
+
+        // Switching to `.artists` or `.all` has no cached results and allows on-demand targeted search (0 extra API calls).
+        harness.viewModel.selectedScope = .artists
+        #expect(harness.viewModel.hasDisplayedResults == false)
+        #expect(harness.viewModel.canRunTargetedScopeSearch == true)
+
+        harness.viewModel.selectedScope = .all
+        #expect(harness.viewModel.hasDisplayedResults == false)
+        #expect(harness.viewModel.canRunTargetedScopeSearch == true)
+        #expect(await harness.catalog.searchCalls.count == 1)
+
+        harness.viewModel.searchCurrentScopeTargeted()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded && !harness.viewModel.displayedArtists.isEmpty } == true)
+
+        let calls = await harness.catalog.searchCalls
+        #expect(calls == [
+            SearchCall(query: "Daft Punk", scope: .tracks, pageToken: nil),
+            SearchCall(query: "Daft Punk", scope: .all, pageToken: nil)
+        ])
+        #expect(harness.viewModel.displayedTracks == [allTrack])
+        #expect(harness.viewModel.displayedArtists == [allArtist])
+        #expect(harness.viewModel.topResult == .artist(allArtist))
+        #expect(harness.viewModel.canRunTargetedScopeSearch == false)
+    }
+
+    // MARK: - 12. Recovery When Switching Back to Cached Scope After Failed Targeted Search
+
+    @Test func failedTargetedSearchRestoresLoadedWhenSwitchingBackToCachedAllScope() async throws {
+        let harness = try makeHarness()
+        let track = makeTrack(id: "all-track-1", title: "Nightcall")
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [track], artists: [], playlists: [])),
+            forQuery: "Kavinsky",
+            scope: .all
+        )
+        await harness.catalog.setResponse(
+            .failure(.offline),
+            forQuery: "Kavinsky",
+            scope: .playlists
+        )
+
+        harness.viewModel.queryText = "Kavinsky"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+
+        harness.viewModel.selectedScope = .playlists
+        #expect(harness.viewModel.canRunTargetedScopeSearch == true)
+        harness.viewModel.searchCurrentScopeTargeted()
+
+        let failedOnPlaylists = await waitUntil {
+            harness.viewModel.phase == .failed(
+                ErrorPresentation(
+                    titleKey: "error.offline.title",
+                    messageKey: "error.offline.message",
+                    isRetryable: true
+                )
+            )
+        }
+        #expect(failedOnPlaylists == true)
+        #expect(await harness.catalog.searchCalls.count == 2)
+
+        // Switching back to `.all` restores `.loaded` with cached `.all` results and 0 extra API calls.
+        harness.viewModel.selectedScope = .all
+        #expect(harness.viewModel.phase == .loaded)
+        #expect(harness.viewModel.displayedTracks == [track])
+        #expect(await harness.catalog.searchCalls.count == 2)
+
+        // Switching back while a targeted `.playlists` search fails in flight also restores `.loaded` instead of `.failed`.
+        await harness.catalog.gate(query: "Kavinsky")
+        harness.viewModel.selectedScope = .playlists
+        harness.viewModel.searchCurrentScopeTargeted()
+        await harness.catalog.waitUntilStarted(query: "Kavinsky")
+        #expect(harness.viewModel.phase == .loading)
+
+        harness.viewModel.selectedScope = .all
+        await harness.catalog.releaseGate(query: "Kavinsky")
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(harness.viewModel.displayedTracks == [track])
+    }
+
+    // MARK: - 13. In-Flight `loadMore()` on `.all` While Switching Scope to `.tracks`
+
+    @Test func loadMoreInFlightOnAllWhileSwitchingToTracksMergesIntoAllAndUpdatesDisplayedTracks() async throws {
+        let harness = try makeHarness()
+        let t1 = makeTrack(id: "sw-1", title: "Turbo Killer")
+        let t2 = makeTrack(id: "sw-2", title: "Roller Mobster")
+
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [t1], nextPageToken: "page-2")),
+            forQuery: "Carpenter Brut",
+            scope: .all,
+            pageToken: nil
+        )
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [t1, t2], nextPageToken: nil)),
+            forQuery: "Carpenter Brut",
+            scope: .all,
+            pageToken: "page-2"
+        )
+
+        harness.viewModel.queryText = "Carpenter Brut"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(harness.viewModel.displayedTracks.map(\.id) == ["sw-1"])
+
+        await harness.catalog.gate(query: "Carpenter Brut")
+        harness.viewModel.loadMore()
+        await harness.catalog.waitUntilStarted(query: "Carpenter Brut")
+        #expect(harness.viewModel.isLoadingMore == true)
+
+        harness.viewModel.selectedScope = .tracks
+        await harness.catalog.releaseGate(query: "Carpenter Brut")
+        #expect(await waitUntil { !harness.viewModel.isLoadingMore } == true)
+
+        #expect(harness.viewModel.phase == .loaded)
+        #expect(harness.viewModel.isLoadingMore == false)
+        #expect(harness.viewModel.displayedTracks.map(\.id) == ["sw-1", "sw-2"])
+
+        harness.viewModel.selectedScope = .all
+        #expect(harness.viewModel.displayedTracks.map(\.id) == ["sw-1", "sw-2"])
+        #expect(harness.viewModel.canLoadMore == false)
+    }
+
+    // MARK: - 14. `NetworkError.cancelled` on Uncancelled Task Exits `.loading` Cleanly
+
+    @Test func cancelledNetworkErrorOnUncancelledTaskExitsLoadingCleanly() async throws {
+        let harness = try makeHarness()
+
+        // Without cached results, `.cancelled` transitions out of `.loading` back to `.idle`.
+        await harness.catalog.setResponse(
+            .failure(.cancelled),
+            forQuery: "Cancelled Query",
+            scope: .all
+        )
+        harness.viewModel.queryText = "Cancelled Query"
+        harness.viewModel.submitSearch()
+        #expect(harness.viewModel.phase == .loading)
+        #expect(await waitUntil { harness.viewModel.phase == .idle } == true)
+
+        // With cached results already present, `.cancelled` on retry restores `.loaded` with existing results.
+        let cachedTrack = makeTrack(id: "cached-1", title: "Veridis Quo")
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [cachedTrack])),
+            forQuery: "Cached Query",
+            scope: .all
+        )
+        harness.viewModel.queryText = "Cached Query"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(harness.viewModel.displayedTracks == [cachedTrack])
+
+        await harness.catalog.setResponse(
+            .failure(.cancelled),
+            forQuery: "Cached Query",
+            scope: .all
+        )
+        harness.viewModel.retry()
+        #expect(harness.viewModel.phase == .loading)
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(harness.viewModel.displayedTracks == [cachedTrack])
+        #expect(await harness.catalog.searchCalls.count == 3)
     }
 }
