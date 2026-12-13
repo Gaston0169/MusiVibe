@@ -37,18 +37,9 @@ struct YouTubePlaylistDetailView: View {
                 .background(AppColors.backgroundPrimary)
 
             case .failed(let presentation):
-                StateFeedbackView(
-                    .error(
-                        titleKey: LocalizedStringKey(presentation.titleKey),
-                        messageKey: LocalizedStringKey(presentation.messageKey),
-                        retryTitleKey: presentation.isRetryable
-                            ? LocalizedStringKey("action.retry")
-                            : nil,
-                        onRetry: presentation.isRetryable ? { viewModel.reload() } : nil
-                    )
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(AppColors.backgroundPrimary)
+                errorFeedbackView(for: presentation)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(AppColors.backgroundPrimary)
 
             case .loaded:
                 loadedContent
@@ -61,6 +52,27 @@ struct YouTubePlaylistDetailView: View {
         }
         .sheet(item: $trackForPlaylist) { track in
             AddToPlaylistSheet(track: track, viewModel: libraryViewModel)
+        }
+    }
+
+    @ViewBuilder
+    private func errorFeedbackView(for presentation: ErrorPresentation) -> some View {
+        if presentation.isRetryable {
+            StateFeedbackView(
+                .error(
+                    titleKey: LocalizedStringKey(presentation.titleKey),
+                    messageKey: LocalizedStringKey(presentation.messageKey),
+                    retryTitleKey: LocalizedStringKey("action.retry"),
+                    onRetry: { viewModel.reload() }
+                )
+            )
+        } else {
+            StateFeedbackView(
+                .error(
+                    titleKey: LocalizedStringKey(presentation.titleKey),
+                    messageKey: LocalizedStringKey(presentation.messageKey)
+                )
+            )
         }
     }
 

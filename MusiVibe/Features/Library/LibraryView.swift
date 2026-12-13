@@ -246,11 +246,15 @@ struct LibraryView: View {
                 }
             }
         } header: {
-            SectionHeaderView(
-                LocalizedStringKey("library.section.playlists"),
-                actionTitleKey: viewModel.playlists.isEmpty ? nil : LocalizedStringKey("action.create"),
-                action: viewModel.playlists.isEmpty ? nil : { activeSheet = .createPlaylist }
-            )
+            if viewModel.playlists.isEmpty {
+                SectionHeaderView(LocalizedStringKey("library.section.playlists"))
+            } else {
+                SectionHeaderView(
+                    LocalizedStringKey("library.section.playlists"),
+                    actionTitleKey: LocalizedStringKey("action.create"),
+                    action: { activeSheet = .createPlaylist }
+                )
+            }
         }
     }
 }

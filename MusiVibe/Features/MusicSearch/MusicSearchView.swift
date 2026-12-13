@@ -84,16 +84,7 @@ struct MusicSearchView: View {
                         standaloneValidationBanner(messageKey: validationKey)
                     }
 
-                    StateFeedbackView(
-                        .error(
-                            titleKey: LocalizedStringKey(presentation.titleKey),
-                            messageKey: LocalizedStringKey(presentation.messageKey),
-                            retryTitleKey: presentation.isRetryable
-                                ? LocalizedStringKey("action.retry")
-                                : nil,
-                            onRetry: presentation.isRetryable ? { viewModel.retry() } : nil
-                        )
-                    )
+                    errorFeedbackView(for: presentation)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(AppColors.backgroundPrimary)
@@ -105,6 +96,27 @@ struct MusicSearchView: View {
             } else {
                 resultsContent
             }
+        }
+    }
+
+    @ViewBuilder
+    private func errorFeedbackView(for presentation: ErrorPresentation) -> some View {
+        if presentation.isRetryable {
+            StateFeedbackView(
+                .error(
+                    titleKey: LocalizedStringKey(presentation.titleKey),
+                    messageKey: LocalizedStringKey(presentation.messageKey),
+                    retryTitleKey: LocalizedStringKey("action.retry"),
+                    onRetry: { viewModel.retry() }
+                )
+            )
+        } else {
+            StateFeedbackView(
+                .error(
+                    titleKey: LocalizedStringKey(presentation.titleKey),
+                    messageKey: LocalizedStringKey(presentation.messageKey)
+                )
+            )
         }
     }
 

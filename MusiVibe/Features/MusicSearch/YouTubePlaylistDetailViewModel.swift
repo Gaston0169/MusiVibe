@@ -68,7 +68,7 @@ final class YouTubePlaylistDetailViewModel {
         let service = catalogService
 
         taskCanceller.setLoadTask(Task { @MainActor [weak self] in
-            do {
+            do throws(NetworkError) {
                 let fetchedTracks = try await service.fetchPlaylistTracks(playlistID: targetPlaylistID)
                 guard let self, !Task.isCancelled, self.loadGeneration == currentGeneration else {
                     return

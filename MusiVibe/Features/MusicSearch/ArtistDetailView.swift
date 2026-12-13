@@ -47,17 +47,8 @@ struct ArtistDetailView: View {
                     .padding(.vertical, AppMetrics.borderlessControlPadding)
 
                 case .failed(let presentation):
-                    StateFeedbackView(
-                        .error(
-                            titleKey: LocalizedStringKey(presentation.titleKey),
-                            messageKey: LocalizedStringKey(presentation.messageKey),
-                            retryTitleKey: presentation.isRetryable
-                                ? LocalizedStringKey("action.retry")
-                                : nil,
-                            onRetry: presentation.isRetryable ? { viewModel.reload() } : nil
-                        )
-                    )
-                    .frame(maxWidth: .infinity)
+                    errorFeedbackView(for: presentation)
+                        .frame(maxWidth: .infinity)
 
                 case .loaded:
                     loadedContent
@@ -73,6 +64,27 @@ struct ArtistDetailView: View {
         }
         .sheet(item: $trackForPlaylist) { track in
             AddToPlaylistSheet(track: track, viewModel: libraryViewModel)
+        }
+    }
+
+    @ViewBuilder
+    private func errorFeedbackView(for presentation: ErrorPresentation) -> some View {
+        if presentation.isRetryable {
+            StateFeedbackView(
+                .error(
+                    titleKey: LocalizedStringKey(presentation.titleKey),
+                    messageKey: LocalizedStringKey(presentation.messageKey),
+                    retryTitleKey: LocalizedStringKey("action.retry"),
+                    onRetry: { viewModel.reload() }
+                )
+            )
+        } else {
+            StateFeedbackView(
+                .error(
+                    titleKey: LocalizedStringKey(presentation.titleKey),
+                    messageKey: LocalizedStringKey(presentation.messageKey)
+                )
+            )
         }
     }
 

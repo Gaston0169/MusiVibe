@@ -338,7 +338,7 @@ final class MusicSearchViewModel {
         let service = catalogService
 
         taskCanceller.setLoadMoreTask(Task { @MainActor [weak self] in
-            do {
+            do throws(NetworkError) {
                 let nextPage = try await service.search(
                     query: query,
                     scope: targetScope,
@@ -410,7 +410,7 @@ final class MusicSearchViewModel {
 
         let service = catalogService
         taskCanceller.setSearchTask(Task { @MainActor [weak self] in
-            do {
+            do throws(NetworkError) {
                 let page = try await service.search(query: query, scope: scope, pageToken: nil)
                 guard let self, !Task.isCancelled, self.searchGeneration == currentGeneration else {
                     return

@@ -88,7 +88,7 @@ final class ArtistDetailViewModel {
         let service = catalogService
 
         taskCanceller.setLoadTask(Task { @MainActor [weak self] in
-            do {
+            do throws(NetworkError) {
                 let fetchedDetail = try await service.fetchArtistDetail(channelID: targetChannelID)
                 guard let self, !Task.isCancelled, self.loadGeneration == currentGeneration else {
                     return
