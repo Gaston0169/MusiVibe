@@ -12,6 +12,7 @@ final class AppContainer {
     let libraryRepository: any LibraryRepositoryProtocol
     let libraryViewModel: LibraryViewModel
     let playerCoordinator: PlayerCoordinator
+    let artworkColorExtractor: ArtworkColorExtractor
 
     var isAPIKeyConfigured: Bool {
         authorizer.isConfigured
@@ -22,7 +23,8 @@ final class AppContainer {
         catalogService: (any MusicCatalogService)? = nil,
         modelContainer: ModelContainer? = nil,
         libraryRepository: (any LibraryRepositoryProtocol)? = nil,
-        playerCoordinator: PlayerCoordinator? = nil
+        playerCoordinator: PlayerCoordinator? = nil,
+        artworkColorExtractor: ArtworkColorExtractor? = nil
     ) {
         let resolvedContainer = modelContainer
             ?? (try? ModelContainerFactory.makeInMemory())
@@ -49,6 +51,7 @@ final class AppContainer {
         self.libraryRepository = resolvedRepository
         self.libraryViewModel = resolvedLibraryViewModel
         self.playerCoordinator = resolvedPlayerCoordinator
+        self.artworkColorExtractor = artworkColorExtractor ?? ArtworkColorExtractor()
         self.libraryViewModel.load()
     }
 

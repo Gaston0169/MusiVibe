@@ -1,50 +1,79 @@
 import SwiftUI
 
-/// Native iOS 26 3-tab Liquid Glass navigation shell over opaque content layers.
+/// Native iOS 26 3-tab Liquid Glass navigation shell over opaque content layers,
+/// hosting a persistent root `PersistentPlayerOverlay` so the YouTube `WKWebView` survives navigation and transitions.
 struct RootTabView: View {
     @Bindable var container: AppContainer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var isFullScreenPlayerPresented: Bool {
+        container.playerCoordinator.hasActiveSession && container.playerCoordinator.isPlayerExpanded
+    }
+
+    private var isMiniPlayerAccessoryEnabled: Bool {
+        container.playerCoordinator.hasActiveSession && !container.playerCoordinator.isPlayerExpanded
+    }
+
     var body: some View {
-        TabView(selection: $container.selectedTab) {
-            Tab(value: AppTab.discover) {
-                tabNavigationStack(for: .discover) {
-                    discoverContent
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button {
-                                    openQuickSearchWithMotion()
-                                } label: {
-                                    Label(
-                                        LocalizedStringKey("action.search"),
-                                        systemImage: "magnifyingglass"
-                                    )
+        ZStack {
+            TabView(selection: $container.selectedTab) {
+                Tab(value: AppTab.discover) {
+                    tabNavigationStack(for: .discover) {
+                        discoverContent
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button {
+                                        openQuickSearchWithMotion()
+                                    } label: {
+                                        Label(
+                                            LocalizedStringKey("action.search"),
+                                            systemImage: "magnifyingglass"
+                                        )
+                                    }
                                 }
                             }
-                        }
+                    }
+                } label: {
+                    Label(AppTab.discover.localizedTitleKey, systemImage: AppTab.discover.symbolName)
                 }
-            } label: {
-                Label(AppTab.discover.localizedTitleKey, systemImage: AppTab.discover.symbolName)
-            }
 
-            Tab(value: AppTab.music) {
-                tabNavigationStack(for: .music) {
-                    musicContent
+                Tab(value: AppTab.music) {
+                    tabNavigationStack(for: .music) {
+                        musicContent
+                    }
+                } label: {
+                    Label(AppTab.music.localizedTitleKey, systemImage: AppTab.music.symbolName)
                 }
-            } label: {
-                Label(AppTab.music.localizedTitleKey, systemImage: AppTab.music.symbolName)
-            }
 
-            Tab(value: AppTab.library) {
-                tabNavigationStack(for: .library) {
-                    LibraryView(viewModel: container.libraryViewModel)
+                Tab(value: AppTab.library) {
+                    tabNavigationStack(for: .library) {
+                        LibraryView(
+                            viewModel: container.libraryViewModel,
+                            playerCoordinator: container.playerCoordinator
+                        )
+                    }
+                } label: {
+                    Label(AppTab.library.localizedTitleKey, systemImage: AppTab.library.symbolName)
                 }
-            } label: {
-                Label(AppTab.library.localizedTitleKey, systemImage: AppTab.library.symbolName)
             }
+            .tint(AppColors.brandAccent)
+            .tabBarMinimizeBehavior(.onScrollDown)
+            .musivibeTabBarMiniPlayer(isEnabled: isMiniPlayerAccessoryEnabled) {
+                MiniPlayerAccessoryView(
+                    coordinator: container.playerCoordinator,
+                    onExpand: {
+                        expandPlayerWithMotion()
+                    }
+                )
+            }
+            .accessibilityHidden(isFullScreenPlayerPresented)
+
+            PersistentPlayerOverlay(
+                coordinator: container.playerCoordinator,
+                libraryViewModel: container.libraryViewModel,
+                colorExtractor: container.artworkColorExtractor
+            )
         }
-        .tint(AppColors.brandAccent)
-        .tabBarMinimizeBehavior(.onScrollDown)
     }
 
     @ViewBuilder
@@ -104,6 +133,30 @@ struct RootTabView: View {
     private func openQuickSearchWithMotion() {
         withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
             container.openQuickSearch()
+        }
+    }
+
+    private func expandPlayerWithMotion() {
+        withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
+            container.playerCoordinator.isPlayerExpanded = true
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func musivibeTabBarMiniPlayer<Accessory: View>(
+        isEnabled: Bool,
+        @ViewBuilder content: @escaping () -> Accessory
+    ) -> some View {
+        if #available(iOS 26.1, *) {
+            self.tabViewBottomAccessory(isEnabled: isEnabled, content: content)
+        } else {
+            self.tabViewBottomAccessory {
+                if isEnabled {
+                    content()
+                }
+            }
         }
     }
 }

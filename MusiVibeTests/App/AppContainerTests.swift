@@ -205,6 +205,67 @@ struct AppContainerTests {
         #expect(container.libraryViewModel.listeningHistory.map(\.track.id) == [track.id])
         #expect(container.libraryViewModel.listeningHistory.first?.playCount == 1)
     }
+
+    @MainActor
+    @Test func appContainerWiresArtworkColorExtractorAndRootTabViewAcrossPlayerStates() async throws {
+        let authorizer = SecretsConfigAuthorizer(
+            infoDictionary: ["YOUTUBE_API_KEY": "TEST_YOUTUBE_API_KEY_VALUE"],
+            bundleIdentifier: "com.musivibe.ios"
+        )
+        let modelContainer = try ModelContainerFactory.makeInMemory()
+        let repository = SwiftDataLibraryRepository(modelContext: modelContainer.mainContext)
+        let mockYouTube = AppContainerMockPlaybackEngine()
+        let mockDirectAudio = AppContainerMockPlaybackEngine()
+        let mockSession = AppContainerMockAudioSessionManager()
+        let mockNowPlaying = AppContainerMockNowPlayingController()
+        let coordinator = PlayerCoordinator(
+            youTubeEngine: mockYouTube,
+            directAudioEngine: mockDirectAudio,
+            audioSessionManager: mockSession,
+            nowPlayingController: mockNowPlaying,
+            libraryRepository: repository
+        )
+        defer { coordinator.tearDown() }
+
+        let customExtractor = ArtworkColorExtractor { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        let container = AppContainer(
+            authorizer: authorizer,
+            modelContainer: modelContainer,
+            libraryRepository: repository,
+            playerCoordinator: coordinator,
+            artworkColorExtractor: customExtractor
+        )
+
+        #expect(container.artworkColorExtractor === customExtractor)
+
+        let defaultPalette = await container.artworkColorExtractor.palette(for: nil)
+        #expect(defaultPalette == .defaultDark)
+
+        let untrustedURL = try #require(URL(string: "http://evil.example.com/cover.jpg"))
+        let rejectedPalette = await container.artworkColorExtractor.palette(for: untrustedURL)
+        #expect(rejectedPalette == .defaultDark)
+
+        // Idle RootTabView
+        _ = RootTabView(container: container)
+
+        // Active collapsed & expanded states
+        let track = Track(
+            id: "root-tab-track-1",
+            title: "Night Drive",
+            artistName: "MusiVibe",
+            source: .youTube(videoID: "nightVid001")
+        )
+        container.playerCoordinator.play(track)
+        #expect(container.playerCoordinator.hasActiveSession == true)
+        #expect(container.playerCoordinator.isPlayerExpanded == false)
+        _ = RootTabView(container: container)
+
+        container.playerCoordinator.isPlayerExpanded = true
+        #expect(container.playerCoordinator.isPlayerExpanded == true)
+        _ = RootTabView(container: container)
+    }
 }
 
 @MainActor

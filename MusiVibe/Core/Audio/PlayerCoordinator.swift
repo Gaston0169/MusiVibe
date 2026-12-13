@@ -99,6 +99,25 @@ final class PlayerCoordinator {
         play(tracks: [track], startingAt: 0)
     }
 
+    func playInOrder(tracks: [Track], startingAt index: Int = 0) {
+        if queue.isShuffled {
+            queue.toggleShuffle()
+        }
+        play(tracks: tracks, startingAt: index)
+    }
+
+    func playShuffled(tracks: [Track], startingAt index: Int? = nil) {
+        guard !tracks.isEmpty else {
+            stop()
+            return
+        }
+        if !queue.isShuffled {
+            queue.toggleShuffle()
+        }
+        let startIndex = index ?? Int.random(in: tracks.indices)
+        play(tracks: tracks, startingAt: startIndex)
+    }
+
     func playOrResume() {
         guard let track = currentTrack else { return }
         try? audioSessionManager.activateForPlayback()

@@ -5,8 +5,10 @@ import SwiftUI
 struct PlaylistDetailView: View {
     let playlistID: UUID
     @Bindable var viewModel: LibraryViewModel
+    @Bindable var playerCoordinator: PlayerCoordinator
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.editMode) private var editMode
     @State private var activeSheet: DetailSheet?
     @State private var isShowingDeleteConfirmation = false
@@ -64,10 +66,41 @@ struct PlaylistDetailView: View {
                     }
 
                     Section {
-                        ForEach(tracks) { track in
+                        playlistPlaybackActions(tracks: tracks)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    }
+
+                    Section {
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                             let isFavorite = favoriteIDs.contains(track.id)
 
-                            TrackRowView(track: track, isFavorite: isFavorite) {
+                            TrackRowView(
+                                track: track,
+                                isFavorite: isFavorite,
+                                onTap: {
+                                    playerCoordinator.play(tracks: tracks, startingAt: index)
+                                }
+                            ) {
+                                Button {
+                                    playerCoordinator.insertNext(track)
+                                } label: {
+                                    Label(
+                                        LocalizedStringKey("action.play_next"),
+                                        systemImage: "text.line.first.and.arrowtriangle.forward"
+                                    )
+                                }
+
+                                Button {
+                                    playerCoordinator.appendToQueue(track)
+                                } label: {
+                                    Label(
+                                        LocalizedStringKey("action.add_to_queue"),
+                                        systemImage: "text.append"
+                                    )
+                                }
+
                                 Button {
                                     viewModel.toggleFavorite(track)
                                 } label: {
@@ -201,5 +234,56 @@ struct PlaylistDetailView: View {
         } message: {
             Text(LocalizedStringKey("playlist.delete.confirm_message"))
         }
+    }
+
+    @ViewBuilder
+    private func playlistPlaybackActions(tracks: [Track]) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: AppMetrics.bezelControlPadding) {
+                playAllButton(tracks: tracks)
+                shuffleAllButton(tracks: tracks)
+            }
+        } else {
+            HStack(spacing: AppMetrics.bezelControlPadding) {
+                playAllButton(tracks: tracks)
+                shuffleAllButton(tracks: tracks)
+            }
+        }
+    }
+
+    private func playAllButton(tracks: [Track]) -> some View {
+        Button {
+            playerCoordinator.playInOrder(tracks: tracks)
+        } label: {
+            Label(LocalizedStringKey("player.play"), systemImage: "play.fill")
+                .font(AppTypography.rowTitle)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(
+                    minWidth: AppMetrics.minTouchTarget,
+                    maxWidth: .infinity,
+                    minHeight: AppMetrics.minTouchTarget
+                )
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(AppColors.primaryActionFill)
+    }
+
+    private func shuffleAllButton(tracks: [Track]) -> some View {
+        Button {
+            playerCoordinator.playShuffled(tracks: tracks)
+        } label: {
+            Label(LocalizedStringKey("player.shuffle"), systemImage: "shuffle")
+                .font(AppTypography.rowTitle)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(
+                    minWidth: AppMetrics.minTouchTarget,
+                    maxWidth: .infinity,
+                    minHeight: AppMetrics.minTouchTarget
+                )
+        }
+        .buttonStyle(.bordered)
+        .tint(AppColors.brandAccent)
     }
 }

@@ -3,6 +3,7 @@ import SwiftUI
 /// Root content view for the Library tab rendered inside `RootTabView`'s `.library` navigation stack.
 struct LibraryView: View {
     @Bindable var viewModel: LibraryViewModel
+    @Bindable var playerCoordinator: PlayerCoordinator
 
     @State private var activeSheet: LibrarySheet?
     @State private var playlistPendingDeletion: LocalPlaylistSummary?
@@ -119,7 +120,10 @@ struct LibraryView: View {
     private var collectionsSection: some View {
         Section {
             NavigationLink {
-                FavoritesListView(viewModel: viewModel)
+                FavoritesListView(
+                    viewModel: viewModel,
+                    playerCoordinator: playerCoordinator
+                )
             } label: {
                 LibraryCollectionRow(
                     symbolName: "heart.fill",
@@ -129,7 +133,10 @@ struct LibraryView: View {
             }
 
             NavigationLink {
-                ListeningHistoryView(viewModel: viewModel)
+                ListeningHistoryView(
+                    viewModel: viewModel,
+                    playerCoordinator: playerCoordinator
+                )
             } label: {
                 LibraryCollectionRow(
                     symbolName: "clock.fill",
@@ -160,7 +167,11 @@ struct LibraryView: View {
             } else {
                 ForEach(viewModel.filteredPlaylists) { playlist in
                     NavigationLink {
-                        PlaylistDetailView(playlistID: playlist.id, viewModel: viewModel)
+                        PlaylistDetailView(
+                            playlistID: playlist.id,
+                            viewModel: viewModel,
+                            playerCoordinator: playerCoordinator
+                        )
                     } label: {
                         PlaylistSummaryRow(playlist: playlist)
                     }
@@ -187,6 +198,32 @@ struct LibraryView: View {
                         .tint(AppColors.brandAccent)
                     }
                     .contextMenu {
+                        if playlist.trackCount > 0 {
+                            Button {
+                                if let tracks = viewModel.playlistDetail(id: playlist.id)?.tracks,
+                                   !tracks.isEmpty {
+                                    playerCoordinator.playInOrder(tracks: tracks)
+                                }
+                            } label: {
+                                Label(
+                                    LocalizedStringKey("player.play"),
+                                    systemImage: "play.fill"
+                                )
+                            }
+
+                            Button {
+                                if let tracks = viewModel.playlistDetail(id: playlist.id)?.tracks,
+                                   !tracks.isEmpty {
+                                    playerCoordinator.playShuffled(tracks: tracks)
+                                }
+                            } label: {
+                                Label(
+                                    LocalizedStringKey("player.shuffle"),
+                                    systemImage: "shuffle"
+                                )
+                            }
+                        }
+
                         Button {
                             activeSheet = .renamePlaylist(playlist)
                         } label: {
@@ -221,6 +258,7 @@ struct LibraryView: View {
 /// Destination list displaying the user's favorited tracks with quick unfavorite and playlist assignment actions.
 struct FavoritesListView: View {
     @Bindable var viewModel: LibraryViewModel
+    @Bindable var playerCoordinator: PlayerCoordinator
     @State private var trackForPlaylist: Track?
 
     var body: some View {
@@ -257,8 +295,33 @@ struct FavoritesListView: View {
                     }
 
                     Section {
-                        ForEach(viewModel.filteredFavorites) { track in
-                            TrackRowView(track: track, isFavorite: true) {
+                        let tracks = viewModel.filteredFavorites
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                            TrackRowView(
+                                track: track,
+                                isFavorite: true,
+                                onTap: {
+                                    playerCoordinator.play(tracks: tracks, startingAt: index)
+                                }
+                            ) {
+                                Button {
+                                    playerCoordinator.insertNext(track)
+                                } label: {
+                                    Label(
+                                        LocalizedStringKey("action.play_next"),
+                                        systemImage: "text.line.first.and.arrowtriangle.forward"
+                                    )
+                                }
+
+                                Button {
+                                    playerCoordinator.appendToQueue(track)
+                                } label: {
+                                    Label(
+                                        LocalizedStringKey("action.add_to_queue"),
+                                        systemImage: "text.append"
+                                    )
+                                }
+
                                 Button {
                                     trackForPlaylist = track
                                 } label: {
@@ -308,6 +371,7 @@ struct FavoritesListView: View {
 /// Destination list displaying recent listening history with favorite/playlist menus and destructive clear confirmation.
 struct ListeningHistoryView: View {
     @Bindable var viewModel: LibraryViewModel
+    @Bindable var playerCoordinator: PlayerCoordinator
     @State private var trackForPlaylist: Track?
     @State private var isShowingClearConfirmation = false
 
@@ -347,10 +411,36 @@ struct ListeningHistoryView: View {
                     }
 
                     Section {
-                        ForEach(viewModel.filteredHistory) { item in
+                        let items = viewModel.filteredHistory
+                        let tracks = items.map(\.track)
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             let isFavorite = favoriteIDs.contains(item.track.id)
 
-                            TrackRowView(track: item.track, isFavorite: isFavorite) {
+                            TrackRowView(
+                                track: item.track,
+                                isFavorite: isFavorite,
+                                onTap: {
+                                    playerCoordinator.play(tracks: tracks, startingAt: index)
+                                }
+                            ) {
+                                Button {
+                                    playerCoordinator.insertNext(item.track)
+                                } label: {
+                                    Label(
+                                        LocalizedStringKey("action.play_next"),
+                                        systemImage: "text.line.first.and.arrowtriangle.forward"
+                                    )
+                                }
+
+                                Button {
+                                    playerCoordinator.appendToQueue(item.track)
+                                } label: {
+                                    Label(
+                                        LocalizedStringKey("action.add_to_queue"),
+                                        systemImage: "text.append"
+                                    )
+                                }
+
                                 Button {
                                     viewModel.toggleFavorite(item.track)
                                 } label: {
