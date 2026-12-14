@@ -51,10 +51,6 @@ struct SecretsConfigAuthorizer: APIRequestAuthorizer, CustomDebugStringConvertib
         }
 
         let validatedURL = try URLValidator.validate(url, policy: .api)
-        let validatedHost = validatedURL.host(percentEncoded: false)?.lowercased() ?? ""
-        guard validatedHost == "www.googleapis.com" else {
-            throw .disallowedHost(validatedHost)
-        }
 
         guard var components = URLComponents(url: validatedURL, resolvingAgainstBaseURL: false) else {
             throw .invalidURL

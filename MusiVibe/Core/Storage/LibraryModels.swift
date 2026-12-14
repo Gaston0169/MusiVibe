@@ -96,10 +96,7 @@ enum StoredTrackCodec: Sendable {
             }
             source = .youTube(videoID: sourcePayload)
         case directAudioSourceKind:
-            guard let validatedURL = try? URLValidator.validate(
-                sourcePayload,
-                policy: URLValidator.trustedDirectAudioPolicy
-            ) else {
+            guard let validatedURL = try? URLValidator.validate(sourcePayload, policy: .directAudio()) else {
                 return nil
             }
             source = .directAudio(url: validatedURL)

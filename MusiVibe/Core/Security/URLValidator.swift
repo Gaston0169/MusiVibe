@@ -10,17 +10,8 @@ enum URLValidationPolicy: Equatable, Sendable {
 
 /// Strict URL validator enforcing HTTPS, zero userinfo credentials, port 443, and exact host allowlists.
 enum URLValidator: Sendable {
-    static let defaultDirectAudioHosts: Set<String> = [
-        "api.audius.co"
-    ]
-
-    static let trustedDirectAudioPolicy: URLValidationPolicy = .directAudio(
-        allowedRemoteHosts: defaultDirectAudioHosts
-    )
-
     private static let apiAllowedHosts: Set<String> = [
-        "www.googleapis.com",
-        "api.audius.co"
+        "www.googleapis.com"
     ]
 
     private static let mediaImageAllowedHosts: Set<String> = [
@@ -78,7 +69,8 @@ enum URLValidator: Sendable {
             throw .disallowedHost(percentHost)
         }
 
-        guard isAllowedHost(host, for: policy) else {
+        let allowedHosts = allowedHosts(for: policy)
+        guard allowedHosts.contains(host) else {
             throw .disallowedHost(host)
         }
 
@@ -128,26 +120,16 @@ enum URLValidator: Sendable {
         return url
     }
 
-    private static func isAllowedHost(_ host: String, for policy: URLValidationPolicy) -> Bool {
+    private static func allowedHosts(for policy: URLValidationPolicy) -> Set<String> {
         switch policy {
         case .api:
-            return apiAllowedHosts.contains(host)
+            return apiAllowedHosts
         case .mediaImage:
-            return mediaImageAllowedHosts.contains(host) || isAudiusMediaHost(host)
+            return mediaImageAllowedHosts
         case .webTopLevel:
-            return webTopLevelAllowedHosts.contains(host)
+            return webTopLevelAllowedHosts
         case .directAudio(let allowedRemoteHosts):
-            return allowedRemoteHosts.contains { $0.lowercased() == host }
+            return Set(allowedRemoteHosts.map { $0.lowercased() })
         }
-    }
-
-    private static func isAudiusMediaHost(_ host: String) -> Bool {
-        if host == "api.audius.co" {
-            return true
-        }
-        guard host.hasSuffix(".audius.co"), !host.hasPrefix("."), !host.contains("..") else {
-            return false
-        }
-        return true
     }
 }

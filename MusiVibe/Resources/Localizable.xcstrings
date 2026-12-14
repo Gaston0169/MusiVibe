@@ -449,38 +449,6 @@
         }
       }
     },
-    "discover.background_audio.loading": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading background audio…"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chargement audio arrière-plan…"
-          }
-        }
-      }
-    },
-    "discover.background_audio.subtitle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Continuous background and Lock Screen playback"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lecture continue hors app et écran verrouillé"
-          }
-        }
-      }
-    },
     "discover.featured.play_hint": {
       "localizations": {
         "en": {
@@ -509,22 +477,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Chargement des tendances…"
-          }
-        }
-      }
-    },
-    "discover.section.background_audio": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background Audio"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Audio arrière-plan"
           }
         }
       }
@@ -2157,54 +2109,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Artistes, morceaux, playlists"
-          }
-        }
-      }
-    },
-    "search.provider.audius": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Audio (Background)"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Audio (Arrière-plan)"
-          }
-        }
-      }
-    },
-    "search.provider.label": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search Source"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Source de recherche"
-          }
-        }
-      }
-    },
-    "search.provider.youtube": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "YouTube"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "YouTube"
           }
         }
       }

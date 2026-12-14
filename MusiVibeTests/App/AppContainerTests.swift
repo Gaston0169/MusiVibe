@@ -84,9 +84,6 @@ struct AppContainerTests {
         let container = AppContainer.live()
         #expect(container.selectedTab == .discover)
         #expect(container.catalogService is YouTubeAPIService)
-        #expect(container.audiusService is AudiusAPIService)
-        #expect(container.discoverViewModel.supportsBackgroundAudio == true)
-        #expect(container.musicSearchViewModel.supportsAudiusSearch == true)
         _ = container.isAPIKeyConfigured
         _ = RootTabView(container: container)
     }
@@ -113,57 +110,6 @@ struct AppContainerTests {
         let tracks = try await injectedContainer.catalogService.fetchTrendingTracks()
         #expect(tracks == [stubTrack])
         #expect(await mockService.trendingCallCount == 1)
-    }
-
-    @MainActor
-    @Test func audiusServiceDefaultsToAudiusAPIServiceAndSupportsInjection() async throws {
-        let authorizer = SecretsConfigAuthorizer(
-            infoDictionary: ["YOUTUBE_API_KEY": "TEST_YOUTUBE_API_KEY_VALUE"],
-            bundleIdentifier: "com.musivibe.ios"
-        )
-        let defaultContainer = AppContainer(authorizer: authorizer)
-        defer {
-            defaultContainer.discoverViewModel.tearDown()
-            defaultContainer.musicSearchViewModel.tearDown()
-            defaultContainer.playerCoordinator.tearDown()
-        }
-        #expect(defaultContainer.audiusService is AudiusAPIService)
-        #expect(defaultContainer.discoverViewModel.supportsBackgroundAudio == true)
-        #expect(defaultContainer.musicSearchViewModel.supportsAudiusSearch == true)
-
-        let streamURL = try #require(URL(string: "https://api.audius.co/v1/tracks/aud-1/stream"))
-        let audiusTrack = Track(
-            id: "audius:aud-1",
-            title: "Background Groove",
-            artistName: "Audius Artist",
-            durationSeconds: 210,
-            source: .directAudio(url: streamURL)
-        )
-        let mockAudius = MockAudiusCatalogService(
-            stubbedTrending: [audiusTrack],
-            stubbedSearch: [audiusTrack]
-        )
-        let injectedContainer = AppContainer(
-            authorizer: authorizer,
-            audiusService: mockAudius
-        )
-        defer {
-            injectedContainer.discoverViewModel.tearDown()
-            injectedContainer.musicSearchViewModel.tearDown()
-            injectedContainer.playerCoordinator.tearDown()
-        }
-
-        #expect(injectedContainer.audiusService is MockAudiusCatalogService)
-        #expect(injectedContainer.discoverViewModel.supportsBackgroundAudio == true)
-        #expect(injectedContainer.musicSearchViewModel.supportsAudiusSearch == true)
-
-        let trending = try await injectedContainer.audiusService.fetchTrendingTracks()
-        #expect(trending == [audiusTrack])
-        #expect(await mockAudius.trendingCallCount == 1)
-
-        let searched = try await injectedContainer.audiusService.searchTracks(query: "Groove")
-        #expect(searched == [audiusTrack])
-        #expect(await mockAudius.searchCalls == ["Groove"])
     }
 
     @MainActor
@@ -337,19 +283,10 @@ struct AppContainerTests {
             source: .youTube(videoID: "trendVid001")
         )
         let mockService = MockMusicCatalogService(stubbedTracks: [stubTrack])
-        let audiusStreamURL = try #require(URL(string: "https://api.audius.co/v1/tracks/aud-bg-1/stream"))
-        let audiusStubTrack = Track(
-            id: "audius:aud-bg-1",
-            title: "Audius Trending",
-            artistName: "Audius Creator",
-            source: .directAudio(url: audiusStreamURL)
-        )
-        let mockAudiusService = MockAudiusCatalogService(stubbedTrending: [audiusStubTrack])
 
         let defaultContainer = AppContainer(
             authorizer: authorizer,
-            catalogService: mockService,
-            audiusService: mockAudiusService
+            catalogService: mockService
         )
         defer {
             defaultContainer.discoverViewModel.tearDown()
@@ -357,16 +294,11 @@ struct AppContainerTests {
         }
 
         #expect(defaultContainer.discoverViewModel.phase == .idle)
-        #expect(defaultContainer.discoverViewModel.backgroundAudioPhase == .idle)
-        #expect(defaultContainer.discoverViewModel.supportsBackgroundAudio == true)
         #expect(defaultContainer.discoverViewModel.moods == MoodCategory.defaults)
         await defaultContainer.discoverViewModel.refresh()
         #expect(defaultContainer.discoverViewModel.phase == .loaded)
         #expect(defaultContainer.discoverViewModel.trendingTracks == [stubTrack])
-        #expect(defaultContainer.discoverViewModel.backgroundAudioPhase == .loaded)
-        #expect(defaultContainer.discoverViewModel.backgroundAudioTracks == [audiusStubTrack])
         #expect(await mockService.trendingCallCount == 1)
-        #expect(await mockAudiusService.trendingCallCount == 1)
 
         let injectedDiscoverViewModel = DiscoverViewModel(
             catalogService: mockService,
@@ -490,27 +422,5 @@ private actor MockMusicCatalogService: MusicCatalogService {
 
     func fetchPlaylistTracks(playlistID: String) async throws(NetworkError) -> [Track] {
         []
-    }
-}
-
-private actor MockAudiusCatalogService: AudiusCatalogService {
-    private(set) var trendingCallCount = 0
-    private(set) var searchCalls: [String] = []
-    private let stubbedTrending: [Track]
-    private let stubbedSearch: [Track]
-
-    init(stubbedTrending: [Track] = [], stubbedSearch: [Track] = []) {
-        self.stubbedTrending = stubbedTrending
-        self.stubbedSearch = stubbedSearch
-    }
-
-    func fetchTrendingTracks(genre: String?) async throws(NetworkError) -> [Track] {
-        trendingCallCount += 1
-        return stubbedTrending
-    }
-
-    func searchTracks(query: String) async throws(NetworkError) -> [Track] {
-        searchCalls.append(query)
-        return stubbedSearch
     }
 }

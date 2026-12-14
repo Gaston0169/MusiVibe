@@ -14,72 +14,47 @@ struct MusicSearchView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     var body: some View {
-        VStack(spacing: 0) {
-            if viewModel.supportsAudiusSearch {
-                providerPickerHeader
-            }
-
-            contentBody
-        }
-        .background(AppColors.backgroundPrimary)
-        .searchable(
-            text: $viewModel.queryText,
-            isPresented: $viewModel.isSearchPresented,
-            prompt: LocalizedStringKey("search.prompt")
-        )
-        .searchScopes($viewModel.selectedScope) {
-            if viewModel.selectedProvider == .youTube {
+        contentBody
+            .searchable(
+                text: $viewModel.queryText,
+                isPresented: $viewModel.isSearchPresented,
+                prompt: LocalizedStringKey("search.prompt")
+            )
+            .searchScopes($viewModel.selectedScope) {
                 ForEach(SearchScope.allCases) { scope in
                     Text(LocalizedStringKey(scope.localizedTitleKey))
                         .tag(scope)
                 }
             }
-        }
-        .onSubmit(of: .search) {
-            viewModel.submitSearch()
-        }
-        .onChange(of: viewModel.queryText) { _, _ in
-            viewModel.onQueryTextChanged()
-        }
-        .onChange(of: viewModel.isSearchPresented) { _, isPresented in
-            if !isPresented {
-                viewModel.dismissInlineValidation()
+            .onSubmit(of: .search) {
+                viewModel.submitSearch()
             }
-        }
-        .task {
-            viewModel.loadSearchHistory()
-        }
-        .sheet(item: $trackForPlaylist) { track in
-            AddToPlaylistSheet(track: track, viewModel: libraryViewModel)
-        }
-        .confirmationDialog(
-            LocalizedStringKey("search.history.clear.confirm_title"),
-            isPresented: $isShowingClearHistoryConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button(LocalizedStringKey("action.clear"), role: .destructive) {
-                viewModel.clearSearchHistory()
+            .onChange(of: viewModel.queryText) { _, _ in
+                viewModel.onQueryTextChanged()
             }
-            Button(LocalizedStringKey("action.cancel"), role: .cancel) {}
-        } message: {
-            Text(LocalizedStringKey("search.history.clear.confirm_message"))
-        }
-    }
-
-    private var providerPickerHeader: some View {
-        Picker(
-            LocalizedStringKey("search.provider.label"),
-            selection: $viewModel.selectedProvider
-        ) {
-            ForEach(MusicSearchProvider.allCases) { provider in
-                Text(LocalizedStringKey(provider.localizedTitleKey))
-                    .tag(provider)
+            .onChange(of: viewModel.isSearchPresented) { _, isPresented in
+                if !isPresented {
+                    viewModel.dismissInlineValidation()
+                }
             }
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, AppMetrics.screenHorizontalPadding)
-        .padding(.vertical, 8)
-        .background(AppColors.backgroundPrimary)
+            .task {
+                viewModel.loadSearchHistory()
+            }
+            .sheet(item: $trackForPlaylist) { track in
+                AddToPlaylistSheet(track: track, viewModel: libraryViewModel)
+            }
+            .confirmationDialog(
+                LocalizedStringKey("search.history.clear.confirm_title"),
+                isPresented: $isShowingClearHistoryConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button(LocalizedStringKey("action.clear"), role: .destructive) {
+                    viewModel.clearSearchHistory()
+                }
+                Button(LocalizedStringKey("action.cancel"), role: .cancel) {}
+            } message: {
+                Text(LocalizedStringKey("search.history.clear.confirm_message"))
+            }
     }
 
     // MARK: - Content Routing

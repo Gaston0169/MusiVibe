@@ -1,24 +1,6 @@
 import Foundation
 import Observation
 
-/// Active catalog source targeted by the unified Music search screen.
-enum MusicSearchProvider: String, CaseIterable, Identifiable, Sendable {
-    case youTube
-    case audius
-
-    var id: String { rawValue }
-
-    /// Canonical localization key defined in `Localizable.xcstrings`.
-    var localizedTitleKey: String {
-        switch self {
-        case .youTube:
-            return "search.provider.youtube"
-        case .audius:
-            return "search.provider.audius"
-        }
-    }
-}
-
 /// Lifecycle state of the unified Music search screen.
 enum SearchPhase: Equatable, Sendable {
     case idle
@@ -94,7 +76,6 @@ private final class SearchTaskCanceller {
 final class MusicSearchViewModel {
     private let catalogService: any MusicCatalogService
     private let libraryRepository: any LibraryRepositoryProtocol
-    private let audiusService: (any AudiusCatalogService)?
     private let debounceDuration: Duration
 
     var queryText: String = ""
@@ -103,20 +84,9 @@ final class MusicSearchViewModel {
             guard selectedScope != oldValue else {
                 return
             }
-            guard selectedProvider == .youTube else {
-                return
-            }
             if case .failed = phase, activePageForSelectedScope != nil {
                 phase = .loaded
             }
-        }
-    }
-    var selectedProvider: MusicSearchProvider = .youTube {
-        didSet {
-            guard selectedProvider != oldValue else {
-                return
-            }
-            handleProviderChange()
         }
     }
     var isSearchPresented: Bool = false
@@ -129,7 +99,6 @@ final class MusicSearchViewModel {
     private(set) var paginationErrorKey: String? = nil
     private(set) var inlineValidationKey: String? = nil
     private var resultsByScope: [SearchScope: YouTubeSearchPage] = [:]
-    private var audiusTracksByQuery: [String: [Track]] = [:]
 
     @ObservationIgnored private var searchGeneration: UInt64 = 0
     @ObservationIgnored private var debounceGeneration: UInt64 = 0
@@ -138,17 +107,11 @@ final class MusicSearchViewModel {
     init(
         catalogService: any MusicCatalogService,
         libraryRepository: any LibraryRepositoryProtocol,
-        audiusService: (any AudiusCatalogService)? = nil,
         debounceDuration: Duration = .milliseconds(250)
     ) {
         self.catalogService = catalogService
         self.libraryRepository = libraryRepository
-        self.audiusService = audiusService
         self.debounceDuration = debounceDuration
-    }
-
-    var supportsAudiusSearch: Bool {
-        audiusService != nil
     }
 
     // MARK: - Computed Scope Projections (0-Unit Filtering)
@@ -188,29 +151,21 @@ final class MusicSearchViewModel {
     }
 
     var displayedTracks: [Track] {
-        switch selectedProvider {
-        case .youTube:
-            guard selectedScope == .all || selectedScope == .tracks else {
-                return []
-            }
-            return activePageForSelectedScope?.tracks ?? []
-        case .audius:
-            guard let query = submittedQuery else {
-                return []
-            }
-            return audiusTracksByQuery[query.lowercased()] ?? []
+        guard selectedScope == .all || selectedScope == .tracks else {
+            return []
         }
+        return activePageForSelectedScope?.tracks ?? []
     }
 
     var displayedArtists: [Artist] {
-        guard selectedProvider == .youTube, selectedScope == .all || selectedScope == .artists else {
+        guard selectedScope == .all || selectedScope == .artists else {
             return []
         }
         return activePageForSelectedScope?.artists ?? []
     }
 
     var displayedPlaylists: [MusicPlaylist] {
-        guard selectedProvider == .youTube, selectedScope == .all || selectedScope == .playlists else {
+        guard selectedScope == .all || selectedScope == .playlists else {
             return []
         }
         return activePageForSelectedScope?.playlists ?? []
@@ -221,38 +176,24 @@ final class MusicSearchViewModel {
     }
 
     var topResult: SearchTopResult? {
-        guard phase == .loaded else {
+        guard selectedScope == .all, phase == .loaded else {
             return nil
         }
-        switch selectedProvider {
-        case .youTube:
-            guard selectedScope == .all else {
-                return nil
-            }
-            if let firstArtist = displayedArtists.first {
-                return .artist(firstArtist)
-            }
-            if let firstTrack = displayedTracks.first {
-                return .track(firstTrack)
-            }
-            return nil
-        case .audius:
-            return displayedTracks.first.map { .track($0) }
+        if let firstArtist = displayedArtists.first {
+            return .artist(firstArtist)
         }
+        if let firstTrack = displayedTracks.first {
+            return .track(firstTrack)
+        }
+        return nil
     }
 
     var canLoadMore: Bool {
-        guard selectedProvider == .youTube else {
-            return false
-        }
-        return phase == .loaded && !isLoadingMore && (resultsByScope[selectedScope]?.nextPageToken != nil)
+        phase == .loaded && !isLoadingMore && (resultsByScope[selectedScope]?.nextPageToken != nil)
     }
 
     var canRunTargetedScopeSearch: Bool {
-        guard selectedProvider == .youTube else {
-            return false
-        }
-        return phase == .loaded
+        phase == .loaded
             && submittedQuery != nil
             && resultsByScope[selectedScope] == nil
             && !hasDisplayedResults
@@ -291,7 +232,6 @@ final class MusicSearchViewModel {
             taskCanceller.cancelLoadMore()
             submittedQuery = nil
             resultsByScope = [:]
-            audiusTracksByQuery = [:]
             phase = .idle
             isLoadingMore = false
             paginationErrorKey = nil
@@ -347,32 +287,17 @@ final class MusicSearchViewModel {
             submittedQuery = sanitized
         }
 
-        switch selectedProvider {
-        case .youTube:
-            if resultsByScope[selectedScope] != nil {
-                searchGeneration &+= 1
-                taskCanceller.cancelSearch()
-                taskCanceller.cancelLoadMore()
-                isLoadingMore = false
-                paginationErrorKey = nil
-                phase = .loaded
-                return
-            }
-            executeSearch(query: sanitized, scope: selectedScope)
-
-        case .audius:
-            let cacheKey = sanitized.lowercased()
-            if audiusTracksByQuery[cacheKey] != nil {
-                searchGeneration &+= 1
-                taskCanceller.cancelSearch()
-                taskCanceller.cancelLoadMore()
-                isLoadingMore = false
-                paginationErrorKey = nil
-                phase = .loaded
-                return
-            }
-            executeAudiusSearch(query: sanitized)
+        if resultsByScope[selectedScope] != nil {
+            searchGeneration &+= 1
+            taskCanceller.cancelSearch()
+            taskCanceller.cancelLoadMore()
+            isLoadingMore = false
+            paginationErrorKey = nil
+            phase = .loaded
+            return
         }
+
+        executeSearch(query: sanitized, scope: selectedScope)
     }
 
     func selectSuggestion(_ item: SearchHistoryItem) {
@@ -381,10 +306,7 @@ final class MusicSearchViewModel {
     }
 
     func searchCurrentScopeTargeted() {
-        guard selectedProvider == .youTube,
-              let query = submittedQuery,
-              resultsByScope[selectedScope] == nil
-        else {
+        guard let query = submittedQuery, resultsByScope[selectedScope] == nil else {
             return
         }
         executeSearch(query: query, scope: selectedScope)
@@ -392,20 +314,14 @@ final class MusicSearchViewModel {
 
     func retry() {
         if let submittedQuery {
-            switch selectedProvider {
-            case .youTube:
-                executeSearch(query: submittedQuery, scope: selectedScope)
-            case .audius:
-                executeAudiusSearch(query: submittedQuery)
-            }
+            executeSearch(query: submittedQuery, scope: selectedScope)
         } else {
             submitSearch()
         }
     }
 
     func loadMore() {
-        guard selectedProvider == .youTube,
-              phase == .loaded,
+        guard phase == .loaded,
               !isLoadingMore,
               let query = submittedQuery,
               let currentPage = resultsByScope[selectedScope],
@@ -480,75 +396,6 @@ final class MusicSearchViewModel {
     }
 
     // MARK: - Private Helpers
-
-    private func handleProviderChange() {
-        searchGeneration &+= 1
-        taskCanceller.cancelSearch()
-        taskCanceller.cancelLoadMore()
-        isLoadingMore = false
-        paginationErrorKey = nil
-
-        guard let query = submittedQuery else {
-            if phase != .idle {
-                phase = .idle
-            }
-            return
-        }
-
-        switch selectedProvider {
-        case .youTube:
-            if activePageForSelectedScope != nil {
-                phase = .loaded
-            } else {
-                executeSearch(query: query, scope: selectedScope)
-            }
-        case .audius:
-            let cacheKey = query.lowercased()
-            if audiusTracksByQuery[cacheKey] != nil {
-                phase = .loaded
-            } else {
-                executeAudiusSearch(query: query)
-            }
-        }
-    }
-
-    private func executeAudiusSearch(query: String) {
-        guard let service = audiusService else {
-            phase = .idle
-            return
-        }
-
-        searchGeneration &+= 1
-        let currentGeneration = searchGeneration
-        taskCanceller.cancelSearch()
-        taskCanceller.cancelLoadMore()
-
-        isLoadingMore = false
-        paginationErrorKey = nil
-        inlineValidationKey = nil
-        phase = .loading
-
-        let cacheKey = query.lowercased()
-        taskCanceller.setSearchTask(Task { @MainActor [weak self] in
-            do throws(NetworkError) {
-                let tracks = try await service.searchTracks(query: query)
-                guard let self, !Task.isCancelled, self.searchGeneration == currentGeneration else {
-                    return
-                }
-                self.audiusTracksByQuery[cacheKey] = tracks
-                self.phase = .loaded
-            } catch {
-                guard let self, !Task.isCancelled, self.searchGeneration == currentGeneration else {
-                    return
-                }
-                if error == .cancelled {
-                    self.phase = self.audiusTracksByQuery[cacheKey] != nil ? .loaded : .idle
-                    return
-                }
-                self.phase = .failed(NetworkErrorMessageResolver.resolve(error))
-            }
-        })
-    }
 
     private func executeSearch(query: String, scope: SearchScope) {
         searchGeneration &+= 1
