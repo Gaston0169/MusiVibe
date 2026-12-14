@@ -236,4 +236,129 @@ struct URLValidatorTests {
             return host.contains("%")
         }
     }
+
+    @Test func audiusAPIAndMediaImagePoliciesAllowTrustedAudiusHostsAndRejectSpoofedHosts() throws {
+        let audiusAPIURL = try URLValidator.validate(
+            "https://api.audius.co/v1/tracks/trending?app_name=MusiVibe",
+            policy: .api
+        )
+        #expect(audiusAPIURL.host(percentEncoded: false) == "api.audius.co")
+
+        let uppercaseAPIURL = try URLValidator.validate(
+            "https://API.AUDIUS.CO:443/v1/tracks/search?query=lofi&app_name=MusiVibe",
+            policy: .api
+        )
+        #expect(uppercaseAPIURL.host(percentEncoded: false)?.lowercased() == "api.audius.co")
+
+        #expect(throws: SecurityError.insecureScheme("http")) {
+            _ = try URLValidator.validate("http://api.audius.co/v1/tracks/trending", policy: .api)
+        }
+        #expect(throws: SecurityError.disallowedHost("creatornode.audius.co")) {
+            _ = try URLValidator.validate("https://creatornode.audius.co/v1/tracks/trending", policy: .api)
+        }
+        #expect(throws: SecurityError.disallowedHost("evil-audius.co")) {
+            _ = try URLValidator.validate("https://evil-audius.co/v1/tracks/trending", policy: .api)
+        }
+        #expect(throws: SecurityError.disallowedHost("api.audius.co.evil.com")) {
+            _ = try URLValidator.validate("https://api.audius.co.evil.com/v1/tracks/trending", policy: .api)
+        }
+
+        let audiusRootImage = try URLValidator.validate(
+            "https://api.audius.co/artwork/480x480.jpg",
+            policy: .mediaImage
+        )
+        #expect(audiusRootImage.host(percentEncoded: false) == "api.audius.co")
+
+        let creatorNodeImage = try URLValidator.validate(
+            "https://creatornode.audius.co/content/QmHash/480x480.jpg",
+            policy: .mediaImage
+        )
+        #expect(creatorNodeImage.host(percentEncoded: false) == "creatornode.audius.co")
+
+        let uppercaseCreatorNodeImage = try URLValidator.validate(
+            "https://CREATORNODE2.AUDIUS.CO/content/QmHash/1000x1000.jpg",
+            policy: .mediaImage
+        )
+        #expect(uppercaseCreatorNodeImage.host(percentEncoded: false)?.lowercased() == "creatornode2.audius.co")
+
+        #expect(throws: SecurityError.disallowedHost("evil-audius.co")) {
+            _ = try URLValidator.validate("https://evil-audius.co/480x480.jpg", policy: .mediaImage)
+        }
+        #expect(throws: SecurityError.disallowedHost("audius.co")) {
+            _ = try URLValidator.validate("https://audius.co/480x480.jpg", policy: .mediaImage)
+        }
+        #expect(throws: SecurityError.disallowedHost(".audius.co")) {
+            _ = try URLValidator.validate("https://.audius.co/480x480.jpg", policy: .mediaImage)
+        }
+        #expect(throws: SecurityError.disallowedHost("sub..audius.co")) {
+            _ = try URLValidator.validate("https://sub..audius.co/480x480.jpg", policy: .mediaImage)
+        }
+        #expect(throws: SecurityError.disallowedHost("creatornode.audius.co.evil.com")) {
+            _ = try URLValidator.validate("https://creatornode.audius.co.evil.com/480x480.jpg", policy: .mediaImage)
+        }
+        #expect(throws: SecurityError.insecureScheme("http")) {
+            _ = try URLValidator.validate("http://creatornode.audius.co/480x480.jpg", policy: .mediaImage)
+        }
+        #expect(throws: SecurityError.disallowedHost("i10.ytimg.com")) {
+            _ = try URLValidator.validate("https://i10.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", policy: .mediaImage)
+        }
+        #expect(throws: SecurityError.disallowedHost("evil-ytimg.com")) {
+            _ = try URLValidator.validate("https://evil-ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", policy: .mediaImage)
+        }
+    }
+
+    @Test func trustedDirectAudioPolicyAllowsAudiusStreamsAndLocalFilesWhileKeepingDefaultStrict() throws {
+        #expect(URLValidator.defaultDirectAudioHosts == ["api.audius.co"])
+
+        let streamURL = try URLValidator.validate(
+            "https://api.audius.co/v1/tracks/abc/stream?app_name=MusiVibe",
+            policy: URLValidator.trustedDirectAudioPolicy
+        )
+        #expect(streamURL.host(percentEncoded: false) == "api.audius.co")
+
+        let localFileURL = try URLValidator.validate(
+            "file:///tmp/imported-track.m4a",
+            policy: URLValidator.trustedDirectAudioPolicy
+        )
+        #expect(localFileURL.isFileURL)
+
+        #expect(throws: SecurityError.disallowedHost("evil.example.com")) {
+            _ = try URLValidator.validate(
+                "https://evil.example.com/stream.mp3",
+                policy: URLValidator.trustedDirectAudioPolicy
+            )
+        }
+        #expect(throws: SecurityError.disallowedHost("creatornode.audius.co")) {
+            _ = try URLValidator.validate(
+                "https://creatornode.audius.co/v1/tracks/abc/stream",
+                policy: URLValidator.trustedDirectAudioPolicy
+            )
+        }
+        #expect(throws: SecurityError.insecureScheme("http")) {
+            _ = try URLValidator.validate(
+                "http://api.audius.co/v1/tracks/abc/stream?app_name=MusiVibe",
+                policy: URLValidator.trustedDirectAudioPolicy
+            )
+        }
+        #expect(throws: SecurityError.credentialsNotAllowed) {
+            _ = try URLValidator.validate(
+                "https://user@api.audius.co/v1/tracks/abc/stream?app_name=MusiVibe",
+                policy: URLValidator.trustedDirectAudioPolicy
+            )
+        }
+        #expect(throws: SecurityError.disallowedPort(8443)) {
+            _ = try URLValidator.validate(
+                "https://api.audius.co:8443/v1/tracks/abc/stream?app_name=MusiVibe",
+                policy: URLValidator.trustedDirectAudioPolicy
+            )
+        }
+
+        // Default `.directAudio()` keeps `allowedRemoteHosts == []` and rejects remote hosts.
+        #expect(throws: SecurityError.disallowedHost("api.audius.co")) {
+            _ = try URLValidator.validate(
+                "https://api.audius.co/v1/tracks/abc/stream?app_name=MusiVibe",
+                policy: .directAudio()
+            )
+        }
+    }
 }

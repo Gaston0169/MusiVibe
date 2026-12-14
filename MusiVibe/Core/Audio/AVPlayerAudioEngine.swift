@@ -104,7 +104,10 @@ final class AVPlayerAudioEngine: PlaybackEngine {
             return
         }
 
-        guard let validatedURL = try? URLValidator.validate(rawURL, policy: .directAudio()) else {
+        guard let validatedURL = try? URLValidator.validate(
+            rawURL,
+            policy: URLValidator.trustedDirectAudioPolicy
+        ) else {
             continuation.yield(.stateChanged(.failed(.invalidSource)))
             return
         }
