@@ -197,6 +197,29 @@ struct LocalAudioStoreTests {
 
     // MARK: - Test WAV Generator
 
+    @Test func storedTrackCodecReconcilesStaleContainerUUIDLocalAudioURL() async throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MusiVibeReconcile-\(UUID().uuidString)", isDirectory: true)
+        let storeDir = rootDir.appendingPathComponent(LocalAudioStore.directoryName, isDirectory: true)
+        let sourceDir = rootDir.appendingPathComponent("Source", isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let sourceWAV = sourceDir.appendingPathComponent("Sample.wav")
+        try makeSilentWAVData(durationSeconds: 0.25).write(to: sourceWAV)
+
+        let store = LocalAudioStore(directoryURL: storeDir, defaultArtistName: "Local Audio")
+        let drafts = await store.importAudioFiles(from: [sourceWAV])
+        let draft = try #require(drafts.first)
+        let expectedURL = try #require(store.fileURL(forRelativeFileName: draft.relativeFileName))
+
+        let staleURL = try #require(
+            URL(string: "file:///var/mobile/Containers/Data/Application/OLD-UUID/Library/Application%20Support/MusiVibe/\(LocalAudioStore.directoryName)/\(draft.relativeFileName)")
+        )
+        let reconciled = StoredTrackCodec.reconciledLocalAudioURL(staleURL, localAudioStore: store)
+        #expect(reconciled == expectedURL)
+    }
+
     private func makeSilentWAVData(
         durationSeconds: Double,
         sampleRate: UInt32 = 8_000

@@ -99,7 +99,8 @@ enum StoredTrackCodec: Sendable {
             guard let validatedURL = try? URLValidator.validate(sourcePayload, policy: .directAudio()) else {
                 return nil
             }
-            source = .directAudio(url: validatedURL)
+            let resolvedURL = Self.reconciledLocalAudioURL(validatedURL)
+            source = .directAudio(url: resolvedURL)
         default:
             return nil
         }
@@ -118,5 +119,29 @@ enum StoredTrackCodec: Sendable {
             isEmbeddable: isEmbeddable,
             source: source
         )
+    }
+
+    /// Re-resolves a persisted `ImportedAudio/<filename>` file URL against the active sandbox directory
+    /// if the container UUID changed across an iOS app reinstall or update.
+    static func reconciledLocalAudioURL(
+        _ url: URL,
+        localAudioStore: any LocalAudioStoring = LocalAudioStore()
+    ) -> URL {
+        guard url.isFileURL else {
+            return url
+        }
+        let path = url.path(percentEncoded: false)
+        if FileManager.default.fileExists(atPath: path) {
+            return url
+        }
+        let parentName = url.deletingLastPathComponent().lastPathComponent
+        let fileName = url.lastPathComponent
+        guard parentName == LocalAudioStore.directoryName,
+              let relocatedURL = localAudioStore.fileURL(forRelativeFileName: fileName),
+              FileManager.default.fileExists(atPath: relocatedURL.path(percentEncoded: false))
+        else {
+            return url
+        }
+        return relocatedURL
     }
 }

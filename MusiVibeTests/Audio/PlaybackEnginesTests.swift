@@ -422,6 +422,34 @@ struct PlaybackEnginesTests {
         }
     }
 
+    @Test func avPlayerAudioEngineReportsMediaUnavailableForMissingLocalFile() async throws {
+        let missingURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("musivibe-missing-\(UUID().uuidString).m4a")
+        let missingTrack = Track(
+            id: "missing-local-1",
+            title: "Missing File",
+            artistName: "Local Audio",
+            source: .directAudio(url: missingURL)
+        )
+
+        weak var weakEngine: AVPlayerAudioEngine?
+        let stream: AsyncStream<PlaybackEngineEvent> = autoreleasepool {
+            let engine = AVPlayerAudioEngine(notificationCenter: NotificationCenter())
+            weakEngine = engine
+            engine.load(missingTrack, autoPlay: true)
+            engine.stop()
+            return engine.events
+        }
+
+        #expect(weakEngine == nil)
+
+        let received = await collectEvents(from: stream, maxCount: 2)
+        #expect(received == [
+            .stateChanged(.failed(.mediaUnavailable)),
+            .stateChanged(.idle)
+        ])
+    }
+
     // MARK: - Helpers
 
     private func collectEvents(

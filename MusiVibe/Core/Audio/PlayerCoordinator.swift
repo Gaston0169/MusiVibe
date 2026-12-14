@@ -74,6 +74,8 @@ final class PlayerCoordinator {
     @ObservationIgnored private var skippedUnplayableTrackIDs: Set<String> = []
     @ObservationIgnored private var recordedPlaySessionID: UUID? = nil
     @ObservationIgnored private var currentPlaySessionID: UUID? = nil
+    @ObservationIgnored private var lastPublishedHasNext: Bool? = nil
+    @ObservationIgnored private var lastPublishedHasPrevious: Bool? = nil
     @ObservationIgnored private let taskBag = CancellableTaskBag()
     @ObservationIgnored private let nowPlayingReassertCanceller = SingleTaskCanceller()
 
@@ -154,6 +156,14 @@ final class PlayerCoordinator {
         case .idle, .failed:
             startTrack(track, autoPlay: true)
         case .loading, .playing, .paused:
+            if playbackState == .paused,
+               let duration,
+               duration.isFinite,
+               duration > 0,
+               currentTime >= max(0, duration - 0.25) {
+                currentTime = 0
+                activeEngine?.seek(to: 0)
+            }
             if let activeEngineKind {
                 nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))
                 syncNowPlayingQueueAvailability()
@@ -181,6 +191,7 @@ final class PlayerCoordinator {
         let clamped = AVPlayerAudioEngine.clampedSeekTime(time, duration: duration)
         currentTime = clamped
         activeEngine?.seek(to: clamped)
+        syncNowPlayingQueueAvailability(force: false)
         syncNowPlaying()
     }
 
@@ -288,6 +299,24 @@ final class PlayerCoordinator {
         isFloatingVideoEnabled = false
     }
 
+    /// Removes a deleted local track from Up Next and stops/advances playback if it was currently playing.
+    func handleTrackDeleted(trackID: String) {
+        for offset in queue.upNextTracks.indices.reversed()
+        where queue.upNextTracks[offset].id == trackID {
+            queue.removeFromUpNext(at: offset)
+        }
+
+        if currentTrack?.id == trackID {
+            if queue.hasNext {
+                skipToNext()
+            } else {
+                stop()
+            }
+        } else if hasActiveSession {
+            syncNowPlayingQueueAvailability()
+        }
+    }
+
     func stop() {
         nowPlayingReassertCanceller.cancel()
         activeEngineKind = nil
@@ -304,6 +333,8 @@ final class PlayerCoordinator {
         skippedUnplayableTrackIDs.removeAll()
         currentPlaySessionID = nil
         recordedPlaySessionID = nil
+        lastPublishedHasNext = nil
+        lastPublishedHasPrevious = nil
         inlineNotice = nil
         queue.clear()
         nowPlayingController.clear()
@@ -500,6 +531,7 @@ final class PlayerCoordinator {
             if let reportedDuration, reportedDuration.isFinite, reportedDuration > 0 {
                 duration = reportedDuration
             }
+            syncNowPlayingQueueAvailability(force: false)
             syncNowPlaying()
 
         case .trackEnded:
@@ -646,10 +678,25 @@ final class PlayerCoordinator {
         nowPlayingController.update(with: snapshot)
     }
 
-    private func syncNowPlayingQueueAvailability() {
+    private var effectiveHasPrevious: Bool {
+        queue.hasPrevious
+            || (currentTime.isFinite && currentTime > PlaybackQueueManager.previousTrackRestartThreshold)
+    }
+
+    private func syncNowPlayingQueueAvailability(force: Bool = true) {
+        let nextAvailable = queue.hasNext
+        let previousAvailable = effectiveHasPrevious
+        guard force
+            || lastPublishedHasNext != nextAvailable
+            || lastPublishedHasPrevious != previousAvailable
+        else {
+            return
+        }
+        lastPublishedHasNext = nextAvailable
+        lastPublishedHasPrevious = previousAvailable
         nowPlayingController.updateQueueAvailability(
-            hasNext: queue.hasNext,
-            hasPrevious: queue.hasPrevious
+            hasNext: nextAvailable,
+            hasPrevious: previousAvailable
         )
     }
 

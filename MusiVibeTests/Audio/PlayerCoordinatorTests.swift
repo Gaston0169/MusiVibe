@@ -826,6 +826,70 @@ struct PlayerCoordinatorTests {
         #expect(harness.coordinator.isFloatingVideoEnabled == false)
     }
 
+    @Test func playOrResumeRestartsFromZeroAtTrackEndAndUpdatesPreviousCommandAvailability() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        let t1 = try Self.makeDirectAudioTrack(id: "end-replay-1", title: "Finish Me", duration: 120)
+        harness.coordinator.play(t1)
+        harness.directAudio.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+        #expect(harness.nowPlaying.availabilityUpdates.last == .init(hasNext: false, hasPrevious: false))
+
+        // Crossing 3 seconds flips Lock Screen `hasPrevious` from false -> true once without spamming.
+        let countBeforeThreshold = harness.nowPlaying.availabilityUpdates.count
+        harness.directAudio.emit(.progress(currentTime: 2.0, duration: 120))
+        await settle { harness.coordinator.currentTime == 2.0 }
+        #expect(harness.nowPlaying.availabilityUpdates.count == countBeforeThreshold)
+
+        harness.directAudio.emit(.progress(currentTime: 4.5, duration: 120))
+        await settle { harness.coordinator.currentTime == 4.5 }
+        #expect(harness.nowPlaying.availabilityUpdates.count == countBeforeThreshold + 1)
+        #expect(harness.nowPlaying.availabilityUpdates.last == .init(hasNext: false, hasPrevious: true))
+
+        harness.directAudio.emit(.progress(currentTime: 8.0, duration: 120))
+        await settle { harness.coordinator.currentTime == 8.0 }
+        #expect(harness.nowPlaying.availabilityUpdates.count == countBeforeThreshold + 1)
+
+        // Track ends cleanly at duration -> paused. Pressing play/resume seeks back to 0 and resumes.
+        harness.directAudio.emit(.trackEnded)
+        await settle { harness.coordinator.playbackState == .paused && harness.coordinator.currentTime == 120 }
+
+        harness.coordinator.playOrResume()
+        #expect(harness.coordinator.currentTime == 0)
+        #expect(harness.directAudio.seekTimes.last == 0)
+        #expect(harness.directAudio.playCalls == 1)
+    }
+
+    @Test func handleTrackDeletedRemovesQueuedOccurrencesAndAdvancesOrStopsActiveTrack() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        let t1 = try Self.makeDirectAudioTrack(id: "del-1", title: "One")
+        let t2 = try Self.makeDirectAudioTrack(id: "del-2", title: "Two")
+        let t3 = try Self.makeDirectAudioTrack(id: "del-3", title: "Three")
+
+        harness.coordinator.play(tracks: [t1, t2, t3], startingAt: 0)
+        #expect(harness.coordinator.currentTrack == t1)
+        #expect(harness.coordinator.upNextTracks == [t2, t3])
+
+        // Deleting an upcoming track removes it from Up Next without interrupting current track.
+        harness.coordinator.handleTrackDeleted(trackID: t2.id)
+        #expect(harness.coordinator.currentTrack == t1)
+        #expect(harness.coordinator.upNextTracks == [t3])
+
+        // Deleting the currently playing track advances to the next track cleanly.
+        harness.coordinator.handleTrackDeleted(trackID: t1.id)
+        #expect(harness.coordinator.currentTrack == t3)
+        #expect(harness.coordinator.upNextTracks.isEmpty)
+
+        // Deleting the last remaining active track stops playback cleanly.
+        harness.coordinator.handleTrackDeleted(trackID: t3.id)
+        #expect(harness.coordinator.hasActiveSession == false)
+        #expect(harness.coordinator.playbackState == .idle)
+        #expect(harness.nowPlaying.clearCalls >= 1)
+    }
+
     // MARK: - 11. Deallocation Without Retain Cycles
 
     @Test func coordinatorDeallocatesWithoutRetainCycles() async throws {

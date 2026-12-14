@@ -224,6 +224,7 @@ struct LocalAudioListView: View {
         ) { track in
             Button(LocalizedStringKey("action.delete"), role: .destructive) {
                 viewModel.deleteImportedTrack(trackID: track.id)
+                playerCoordinator.handleTrackDeleted(trackID: track.id)
                 trackPendingDeletion = nil
             }
             Button(LocalizedStringKey("action.cancel"), role: .cancel) {

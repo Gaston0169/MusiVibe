@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 
-/// Non-isolated `NSObject` proxy observing `AVPlayerItem.didPlayToEndTimeNotification` for a specific item.
+/// Non-isolated `NSObject` proxy observing `AVPlayerItem` end-of-track and mid-playback failure notifications.
 private final class AVPlayerEndObserverProxy: NSObject {
     private let notificationCenter: NotificationCenter
     private let continuation: AsyncStream<PlaybackEngineEvent>.Continuation
@@ -21,6 +21,12 @@ private final class AVPlayerEndObserverProxy: NSObject {
             name: AVPlayerItem.didPlayToEndTimeNotification,
             object: item
         )
+        notificationCenter.addObserver(
+            self,
+            selector: #selector(handleFailedToPlayToEndTime(_:)),
+            name: AVPlayerItem.failedToPlayToEndTimeNotification,
+            object: item
+        )
     }
 
     deinit {
@@ -33,6 +39,12 @@ private final class AVPlayerEndObserverProxy: NSObject {
 
     @objc private func handleDidPlayToEndTime(_ notification: Notification) {
         continuation.yield(.trackEnded)
+    }
+
+    @objc private func handleFailedToPlayToEndTime(_ notification: Notification) {
+        let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+        let message = error?.localizedDescription ?? "AVPlayer failed to play to end"
+        continuation.yield(.stateChanged(.failed(.playbackFailed(message))))
     }
 }
 
@@ -94,19 +106,31 @@ final class AVPlayerAudioEngine: PlaybackEngine {
     func load(_ track: Track, autoPlay: Bool) {
         playbackGeneration &+= 1
         tearDownPlaybackObservers()
-        player.pause()
-        player.replaceCurrentItem(with: nil)
         currentTrackID = nil
         pendingAutoPlay = false
 
         guard case .directAudio(let rawURL) = track.source else {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
             continuation.yield(.stateChanged(.failed(.invalidSource)))
             return
         }
 
         guard let validatedURL = try? URLValidator.validate(rawURL, policy: .directAudio()) else {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
             continuation.yield(.stateChanged(.failed(.invalidSource)))
             return
+        }
+
+        if validatedURL.isFileURL {
+            let filePath = validatedURL.path(percentEncoded: false)
+            guard FileManager.default.fileExists(atPath: filePath) else {
+                player.pause()
+                player.replaceCurrentItem(with: nil)
+                continuation.yield(.stateChanged(.failed(.mediaUnavailable)))
+                return
+            }
         }
 
         currentTrackID = track.id
@@ -153,9 +177,12 @@ final class AVPlayerAudioEngine: PlaybackEngine {
         }
         timeObserverHandle = AVPlayerTimeObserverHandle(player: player, token: token)
 
+        // Replace directly without an intermediate `nil` item so iOS keeps the background audio assertion alive across tracks.
         player.replaceCurrentItem(with: item)
         if autoPlay {
             player.play()
+        } else {
+            player.pause()
         }
     }
 
