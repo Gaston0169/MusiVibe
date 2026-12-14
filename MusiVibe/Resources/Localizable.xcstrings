@@ -865,6 +865,150 @@
         }
       }
     },
+    "library.local_audio.delete.confirm_message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The imported audio file will be deleted from MusiVibe."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le fichier audio importé sera supprimé de MusiVibe."
+          }
+        }
+      }
+    },
+    "library.local_audio.delete.confirm_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Audio File?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer le fichier audio ?"
+          }
+        }
+      }
+    },
+    "library.local_audio.empty.message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import your MP3, M4A, WAV, or FLAC files from Files for offline and Lock Screen playback."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importez vos fichiers MP3, M4A, WAV ou FLAC depuis Fichiers pour une écoute hors-ligne et écran verrouillé."
+          }
+        }
+      }
+    },
+    "library.local_audio.empty.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Audio Files"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun fichier audio"
+          }
+        }
+      }
+    },
+    "library.local_audio.import": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Audio Files"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importer des fichiers audio"
+          }
+        }
+      }
+    },
+    "library.local_audio.import_error": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to import the selected audio files."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible d'importer les fichiers audio sélectionnés."
+          }
+        }
+      }
+    },
+    "library.local_audio.importing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importing audio…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importation en cours…"
+          }
+        }
+      }
+    },
+    "library.local_audio.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My Audio Files"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mes fichiers audio"
+          }
+        }
+      }
+    },
+    "library.local_audio.unknown_artist": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Audio"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fichier local"
+          }
+        }
+      }
+    },
     "library.playlists.empty.message": {
       "localizations": {
         "en": {

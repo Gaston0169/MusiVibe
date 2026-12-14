@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Root content view for the Library tab rendered inside `RootTabView`'s `.library` navigation stack.
 struct LibraryView: View {
@@ -8,6 +9,7 @@ struct LibraryView: View {
     @State private var activeSheet: LibrarySheet?
     @State private var playlistPendingDeletion: LocalPlaylistSummary?
     @State private var isShowingDeleteConfirmation = false
+    @State private var isShowingAudioImporter = false
 
     private enum LibrarySheet: Identifiable {
         case createPlaylist
@@ -34,10 +36,32 @@ struct LibraryView: View {
                 }
             }
 
+            if viewModel.isImportingAudio {
+                Section {
+                    HStack(spacing: AppMetrics.bezelControlPadding) {
+                        ProgressView()
+                            .accessibilityHidden(true)
+
+                        Text(LocalizedStringKey("library.local_audio.importing"))
+                            .font(AppTypography.rowSubtitle)
+                            .foregroundStyle(AppColors.labelSecondary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: AppMetrics.minTouchTarget,
+                        alignment: .leading
+                    )
+                    .accessibilityElement(children: .combine)
+                }
+            }
+
             if viewModel.isFiltering
                 && viewModel.filteredPlaylists.isEmpty
                 && viewModel.filteredFavorites.isEmpty
-                && viewModel.filteredHistory.isEmpty {
+                && viewModel.filteredHistory.isEmpty
+                && viewModel.filteredImportedTracks.isEmpty {
                 Section {
                     StateFeedbackView(
                         .empty(
@@ -65,13 +89,45 @@ struct LibraryView: View {
         )
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    activeSheet = .createPlaylist
+                Menu {
+                    Button {
+                        activeSheet = .createPlaylist
+                    } label: {
+                        Label(
+                            LocalizedStringKey("playlist.create.title"),
+                            systemImage: "music.note.list"
+                        )
+                    }
+
+                    Button {
+                        isShowingAudioImporter = true
+                    } label: {
+                        Label(
+                            LocalizedStringKey("library.local_audio.import"),
+                            systemImage: "square.and.arrow.down"
+                        )
+                    }
                 } label: {
                     Label(
-                        LocalizedStringKey("playlist.create.title"),
+                        LocalizedStringKey("action.create"),
                         systemImage: "plus"
                     )
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $isShowingAudioImporter,
+            allowedContentTypes: [.audio],
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                Task { @MainActor in
+                    await viewModel.importAudioFiles(from: urls)
+                }
+            case .failure:
+                Task { @MainActor in
+                    viewModel.reportAudioImportFailure()
                 }
             }
         }
@@ -143,6 +199,19 @@ struct LibraryView: View {
                     symbolName: "clock.fill",
                     titleKey: LocalizedStringKey("library.history.title"),
                     count: viewModel.filteredHistory.count
+                )
+            }
+
+            NavigationLink {
+                LocalAudioListView(
+                    viewModel: viewModel,
+                    playerCoordinator: playerCoordinator
+                )
+            } label: {
+                LibraryCollectionRow(
+                    symbolName: "waveform.circle.fill",
+                    titleKey: LocalizedStringKey("library.local_audio.title"),
+                    count: viewModel.filteredImportedTracks.count
                 )
             }
         } header: {

@@ -32,6 +32,12 @@ protocol LibraryRepositoryProtocol {
     func recordSearch(query: String) throws(LibraryError)
     func removeSearchHistoryItem(normalizedQuery: String) throws(LibraryError)
     func clearSearchHistory() throws(LibraryError)
+
+    // Imported Local Audio
+    func fetchImportedTracks() throws(LibraryError) -> [Track]
+    func saveImportedTracks(_ drafts: [ImportedLocalAudioDraft]) throws(LibraryError)
+    @discardableResult
+    func deleteImportedTrack(trackID: String) throws(LibraryError) -> String?
 }
 
 /// SwiftData-backed implementation of `LibraryRepositoryProtocol` keeping all `@Model` entities internal to `Core/Storage`.
@@ -42,13 +48,16 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
 
     private let modelContext: ModelContext
     private let timeProvider: any TimeProviding
+    private let localAudioStore: any LocalAudioStoring
 
     init(
         modelContext: ModelContext,
-        timeProvider: any TimeProviding = SystemTimeProvider()
+        timeProvider: any TimeProviding = SystemTimeProvider(),
+        localAudioStore: any LocalAudioStoring = LocalAudioStore()
     ) {
         self.modelContext = modelContext
         self.timeProvider = timeProvider
+        self.localAudioStore = localAudioStore
     }
 
     // MARK: - Favorites
@@ -323,6 +332,80 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
             modelContext.delete(entry)
         }
         try saveContext()
+    }
+
+    // MARK: - Imported Local Audio
+
+    func fetchImportedTracks() throws(LibraryError) -> [Track] {
+        let descriptor = FetchDescriptor<ImportedTrackEntity>(
+            sortBy: [
+                SortDescriptor(\ImportedTrackEntity.importedAt, order: .reverse),
+                SortDescriptor(\ImportedTrackEntity.trackID, order: .forward)
+            ]
+        )
+        return try fetch(descriptor).compactMap { entity in
+            entity.toTrack { relativeFileName in
+                localAudioStore.fileURL(forRelativeFileName: relativeFileName)
+            }
+        }
+    }
+
+    func saveImportedTracks(_ drafts: [ImportedLocalAudioDraft]) throws(LibraryError) {
+        guard !drafts.isEmpty else {
+            return
+        }
+
+        let baseTimestamp = timeProvider.now()
+        var insertedAny = false
+        var seenTrackIDs: Set<String> = []
+
+        for (offset, draft) in drafts.enumerated() {
+            let targetID = draft.trackID
+            guard !targetID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  seenTrackIDs.insert(targetID).inserted,
+                  localAudioStore.fileURL(forRelativeFileName: draft.relativeFileName) != nil
+            else {
+                continue
+            }
+
+            var lookupDescriptor = FetchDescriptor<ImportedTrackEntity>(
+                predicate: #Predicate<ImportedTrackEntity> { $0.trackID == targetID }
+            )
+            lookupDescriptor.fetchLimit = 1
+            if try fetch(lookupDescriptor).first != nil {
+                continue
+            }
+
+            let entity = ImportedTrackEntity(
+                from: draft,
+                importedAt: baseTimestamp.addingTimeInterval(Double(offset) * 0.001)
+            )
+            modelContext.insert(entity)
+            insertedAny = true
+        }
+
+        if insertedAny {
+            try saveContext()
+        }
+    }
+
+    @discardableResult
+    func deleteImportedTrack(trackID: String) throws(LibraryError) -> String? {
+        let targetID = trackID
+        var descriptor = FetchDescriptor<ImportedTrackEntity>(
+            predicate: #Predicate<ImportedTrackEntity> { $0.trackID == targetID }
+        )
+        descriptor.fetchLimit = 1
+        guard let existing = try fetch(descriptor).first else {
+            return nil
+        }
+
+        let relativeFileName = existing.relativeFileName
+        modelContext.delete(existing)
+        try saveContext()
+        localAudioStore.deleteAudioFile(relativeFileName: relativeFileName)
+        return relativeFileName
     }
 
     // MARK: - Pure Ordering Helper

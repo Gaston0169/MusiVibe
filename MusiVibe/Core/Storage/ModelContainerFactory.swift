@@ -12,7 +12,8 @@ enum ModelContainerFactory: Sendable {
             LocalPlaylistEntity.self,
             PlaylistEntryEntity.self,
             ListeningHistoryEntity.self,
-            SearchHistoryEntity.self
+            SearchHistoryEntity.self,
+            ImportedTrackEntity.self
         ])
     }
 

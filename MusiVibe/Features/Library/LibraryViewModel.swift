@@ -6,16 +6,23 @@ import Observation
 @Observable
 final class LibraryViewModel {
     private let repository: any LibraryRepositoryProtocol
+    private let localAudioStore: any LocalAudioStoring
     private var playlistRevision: UInt64 = 0
 
     private(set) var favorites: [Track] = []
     private(set) var playlists: [LocalPlaylistSummary] = []
     private(set) var listeningHistory: [ListeningHistoryItem] = []
+    private(set) var importedTracks: [Track] = []
+    private(set) var isImportingAudio: Bool = false
     var filterText: String = ""
     var errorMessageKey: String? = nil
 
-    init(repository: any LibraryRepositoryProtocol) {
+    init(
+        repository: any LibraryRepositoryProtocol,
+        localAudioStore: any LocalAudioStoring = LocalAudioStore()
+    ) {
         self.repository = repository
+        self.localAudioStore = localAudioStore
     }
 
     var favoriteTrackIDs: Set<String> {
@@ -60,19 +67,74 @@ final class LibraryViewModel {
         }
     }
 
+    var filteredImportedTracks: [Track] {
+        let query = normalizedFilter
+        guard !query.isEmpty else {
+            return importedTracks
+        }
+        return importedTracks.filter {
+            $0.title.localizedStandardContains(query)
+                || $0.artistName.localizedStandardContains(query)
+        }
+    }
+
     func load() {
         do {
             let loadedFavorites = try repository.fetchFavorites()
             let loadedPlaylists = try repository.fetchPlaylists()
             let loadedHistory = try repository.fetchListeningHistory()
+            let loadedImportedTracks = try repository.fetchImportedTracks()
             favorites = loadedFavorites
             playlists = loadedPlaylists
             listeningHistory = loadedHistory
+            importedTracks = loadedImportedTracks
             playlistRevision &+= 1
             errorMessageKey = nil
         } catch {
             handleError(error)
         }
+    }
+
+    func importAudioFiles(from urls: [URL]) async {
+        guard !urls.isEmpty else {
+            return
+        }
+
+        isImportingAudio = true
+        defer { isImportingAudio = false }
+
+        let drafts = await localAudioStore.importAudioFiles(from: urls)
+        guard !drafts.isEmpty else {
+            errorMessageKey = "library.local_audio.import_error"
+            return
+        }
+
+        do {
+            try repository.saveImportedTracks(drafts)
+            importedTracks = try repository.fetchImportedTracks()
+            errorMessageKey = nil
+        } catch {
+            for draft in drafts {
+                localAudioStore.deleteAudioFile(relativeFileName: draft.relativeFileName)
+            }
+            handleError(error)
+        }
+    }
+
+    func deleteImportedTrack(trackID: String) {
+        do {
+            if let relativeFileName = try repository.deleteImportedTrack(trackID: trackID) {
+                localAudioStore.deleteAudioFile(relativeFileName: relativeFileName)
+            }
+            importedTracks = try repository.fetchImportedTracks()
+            errorMessageKey = nil
+        } catch {
+            handleError(error)
+        }
+    }
+
+    func reportAudioImportFailure() {
+        errorMessageKey = "library.local_audio.import_error"
     }
 
     @discardableResult

@@ -6,9 +6,9 @@ import Testing
 @Suite("ModelContainerFactoryTests")
 struct ModelContainerFactoryTests {
     @MainActor
-    @Test func inMemoryContainerRegistersAllFiveSchemaEntities() throws {
+    @Test func inMemoryContainerRegistersAllSixSchemaEntities() throws {
         let schema = ModelContainerFactory.schema
-        #expect(schema.entities.count == 5)
+        #expect(schema.entities.count == 6)
         let entityNames = Set(schema.entities.map(\.name))
         #expect(
             entityNames == [
@@ -16,12 +16,13 @@ struct ModelContainerFactoryTests {
                 "LocalPlaylistEntity",
                 "PlaylistEntryEntity",
                 "ListeningHistoryEntity",
-                "SearchHistoryEntity"
+                "SearchHistoryEntity",
+                "ImportedTrackEntity"
             ]
         )
 
         let container = try ModelContainerFactory.makeInMemory()
-        #expect(container.schema.entities.count == 5)
+        #expect(container.schema.entities.count == 6)
 
         let context = container.mainContext
         #expect(try context.fetch(FetchDescriptor<FavoriteTrackEntity>()).isEmpty)
@@ -29,6 +30,7 @@ struct ModelContainerFactoryTests {
         #expect(try context.fetch(FetchDescriptor<PlaylistEntryEntity>()).isEmpty)
         #expect(try context.fetch(FetchDescriptor<ListeningHistoryEntity>()).isEmpty)
         #expect(try context.fetch(FetchDescriptor<SearchHistoryEntity>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<ImportedTrackEntity>()).isEmpty)
     }
 
     @Test func trackCodecRoundTripsYouTubeAndDirectAudioAndDropsDisallowedArtwork() throws {
