@@ -25,7 +25,8 @@ struct DiscoverView: View {
 
                 trendingSection
 
-                if viewModel.supportsBackgroundAudio {
+                if viewModel.supportsBackgroundAudio
+                    && (viewModel.backgroundAudioPhase != .loaded || !viewModel.backgroundAudioTracks.isEmpty) {
                     backgroundAudioSection
                 }
 

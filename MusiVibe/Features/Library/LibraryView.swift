@@ -107,6 +107,7 @@ struct LibraryView: View {
                             systemImage: "square.and.arrow.down"
                         )
                     }
+                    .disabled(viewModel.isImportingAudio)
                 } label: {
                     Label(
                         LocalizedStringKey("action.create"),
