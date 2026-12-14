@@ -118,6 +118,7 @@ struct YouTubePlaylistDetailView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .contentMargins(.top, 8, for: .scrollContent)
         }
     }
 

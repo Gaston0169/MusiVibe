@@ -160,13 +160,17 @@ enum YouTubePlayerBridge: Sendable {
         <meta name="referrer" content="strict-origin-when-cross-origin">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://www.youtube.com https://s.ytimg.com https://*.ytimg.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com; child-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'unsafe-inline'; img-src https://*.ytimg.com https://*.ggpht.com https://*.googleusercontent.com data:; media-src https://*.googlevideo.com blob: data:; connect-src https://www.youtube.com https://www.youtube-nocookie.com https://*.googlevideo.com;">
         <style>
-        html, body, #player {
+        html, body, #player, #player iframe {
           width: 100%;
           height: 100%;
           margin: 0;
           padding: 0;
           overflow: hidden;
           background: #000;
+          pointer-events: none;
+          -webkit-user-select: none;
+          user-select: none;
+          -webkit-touch-callout: none;
         }
         </style>
         </head>
@@ -227,6 +231,9 @@ enum YouTubePlayerBridge: Sendable {
               host: '\(defaultOrigin)',
               playerVars: {
                 playsinline: 1,
+                controls: 0,
+                disablekb: 1,
+                iv_load_policy: 3,
                 enablejsapi: 1,
                 rel: 0,
                 fs: 0,
@@ -291,6 +298,22 @@ enum YouTubePlayerBridge: Sendable {
             if (player && typeof player.stopVideo === 'function') {
               player.stopVideo();
             }
+          };
+
+          window.musivibeSyncState = function() {
+            if (!player || typeof player.getPlayerState !== 'function') {
+              return;
+            }
+            var state = Number(player.getPlayerState());
+            if (Number.isFinite(state)) {
+              if (state === 1) {
+                startProgressTimer();
+              } else {
+                stopProgressTimer();
+              }
+              post({ type: 'stateChange', state: state });
+            }
+            emitProgress();
           };
 
           var tag = document.createElement('script');
@@ -425,6 +448,7 @@ final class YouTubePlayerEngine: PlaybackEngine {
         webView.uiDelegate = proxy
         webView.isOpaque = true
         webView.backgroundColor = .black
+        webView.isUserInteractionEnabled = false
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
 
@@ -504,6 +528,12 @@ final class YouTubePlayerEngine: PlaybackEngine {
             evaluateJavaScript("window.musivibeStop();")
         }
         continuation.yield(.stateChanged(.idle))
+    }
+
+    /// Queries the underlying IFrame player state so UI and Lock Screen reconcile after background transitions.
+    func syncPlaybackState() {
+        guard isPlayerReady, currentVideoID != nil else { return }
+        evaluateJavaScript("window.musivibeSyncState();")
     }
 
     func handleBridgeMessage(_ body: Any) {

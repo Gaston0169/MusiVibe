@@ -247,10 +247,15 @@ struct PlaybackEnginesTests {
         #expect(html.contains("child-src https://www.youtube.com https://www.youtube-nocookie.com;"))
         #expect(html.contains("https://www.youtube.com/iframe_api"))
         #expect(html.contains("playsinline: 1"))
+        #expect(html.contains("controls: 0"))
+        #expect(html.contains("disablekb: 1"))
+        #expect(html.contains("iv_load_policy: 3"))
+        #expect(html.contains("pointer-events: none;"))
         #expect(html.contains("youtube-nocookie.com"))
         #expect(html.contains(YouTubePlayerBridge.messageHandlerName))
         #expect(html.contains("musivibeLoad"))
         #expect(html.contains("musivibeStop"))
+        #expect(html.contains("musivibeSyncState"))
 
         let normalizedOriginHTML = YouTubePlayerBridge.bootstrapHTML(origin: "HTTPS://WWW.YOUTUBE.COM/watch?v=abc")
         #expect(normalizedOriginHTML.contains("origin: 'https://www.youtube.com'"))
@@ -270,6 +275,7 @@ struct PlaybackEnginesTests {
         #expect(config.allowsPictureInPictureMediaPlayback == true)
         #expect(config.mediaTypesRequiringUserActionForPlayback == [])
         #expect(config.defaultWebpagePreferences.allowsContentJavaScript == true)
+        #expect(engine.webView.isUserInteractionEnabled == false)
     }
 
     @Test func youTubePlayerEngineRejectsDirectAudioAndMaliciousVideoIDsAndEmitsIdleOnStop() async throws {

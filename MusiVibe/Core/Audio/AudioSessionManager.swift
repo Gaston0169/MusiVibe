@@ -18,12 +18,17 @@ protocol AudioSessionActivating: AnyObject {
     func setSessionActive(_ active: Bool, notifyOthers: Bool) throws
 }
 
-/// Default `AVAudioSession` adapter configured for dedicated foreground/background music playback.
+/// Default `AVAudioSession` adapter configured for dedicated long-form music playback.
 @MainActor
 final class SystemAudioSessionAdapter: AudioSessionActivating {
     func configurePlaybackCategory() throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .default, options: [])
+        try session.setCategory(
+            .playback,
+            mode: .default,
+            policy: .longFormAudio,
+            options: []
+        )
     }
 
     func setSessionActive(_ active: Bool, notifyOthers: Bool) throws {
@@ -62,6 +67,12 @@ private final class AudioSessionNotificationProxy: NSObject {
             name: AVAudioSession.routeChangeNotification,
             object: nil
         )
+        notificationCenter.addObserver(
+            self,
+            selector: #selector(handleMediaServicesReset(_:)),
+            name: AVAudioSession.mediaServicesWereResetNotification,
+            object: nil
+        )
     }
 
     deinit {
@@ -78,6 +89,10 @@ private final class AudioSessionNotificationProxy: NSObject {
         if let event = AudioSessionManager.parseRouteChange(notification.userInfo) {
             continuation.yield(event)
         }
+    }
+
+    @objc private func handleMediaServicesReset(_ notification: Notification) {
+        continuation.yield(.mediaServicesWereReset)
     }
 }
 

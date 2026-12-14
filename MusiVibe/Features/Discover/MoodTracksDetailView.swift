@@ -119,6 +119,7 @@ struct MoodTracksDetailView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .contentMargins(.top, 8, for: .scrollContent)
         }
     }
 

@@ -169,6 +169,7 @@ struct MusicSearchView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .contentMargins(.top, 8, for: .scrollContent)
         }
     }
 
@@ -232,6 +233,7 @@ struct MusicSearchView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .contentMargins(.top, 8, for: .scrollContent)
         }
     }
 
@@ -395,6 +397,7 @@ struct MusicSearchView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .contentMargins(.top, 8, for: .scrollContent)
         }
     }
 

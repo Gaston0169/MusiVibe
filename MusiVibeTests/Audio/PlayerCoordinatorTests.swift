@@ -263,11 +263,12 @@ struct PlayerCoordinatorTests {
         await settle { harness.coordinator.isPlaying }
         #expect(harness.coordinator.isPlaying)
 
-        // Switch to direct audio track: YouTube engine must stop first
+        // Switch to direct audio track: YouTube engine must stop and clear Now Playing first
         harness.coordinator.skipToNext()
         #expect(harness.coordinator.currentTrack == audioTrack)
         #expect(harness.coordinator.playbackState == .loading)
         #expect(harness.youTube.stopCalls == 1)
+        #expect(harness.nowPlaying.clearCalls == 1)
         #expect(harness.directAudio.loadedTracks == [.init(track: audioTrack, autoPlay: true)])
         #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .fullControl))
 
@@ -289,9 +290,10 @@ struct PlayerCoordinatorTests {
         await settle { harness.coordinator.isPlaying && harness.coordinator.currentTime == 15 }
         #expect(harness.coordinator.duration == 240)
 
-        // Switch back to YouTube track: directAudio engine must stop first
+        // Switch back to YouTube track: directAudio engine must stop and clear Now Playing first
         harness.coordinator.play(ytTrack)
         #expect(harness.directAudio.stopCalls == 1)
+        #expect(harness.nowPlaying.clearCalls == 2)
         #expect(harness.coordinator.currentTrack == ytTrack)
         #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .coordinatedWebView))
 
@@ -719,7 +721,54 @@ struct PlayerCoordinatorTests {
         #expect(harness.coordinator.isShuffled == true)
     }
 
-    // MARK: - 10. Deallocation Without Retain Cycles
+    // MARK: - 10. Scene Lifecycle & Media Services Reset Ownership Recovery
+
+    @Test func sceneLifecycleAndMediaServicesResetPreserveExclusiveNowPlayingOwnership() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        // Backgrounding while idle clears Now Playing cleanly without activating audio session.
+        harness.coordinator.handleSceneDidEnterBackground()
+        #expect(harness.nowPlaying.clearCalls == 1)
+        #expect(harness.audioSession.activateCalls == 0)
+
+        let audioTrack = try Self.makeDirectAudioTrack(id: "bg-audio-1", title: "Background Song")
+        harness.coordinator.play(audioTrack)
+        harness.directAudio.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+
+        let activateBeforeBackground = harness.audioSession.activateCalls
+        let activeStatesBeforeBackground = harness.nowPlaying.activeStates.count
+        let snapshotsBeforeBackground = harness.nowPlaying.snapshots.count
+
+        harness.coordinator.handleSceneDidEnterBackground()
+        #expect(harness.audioSession.activateCalls == activateBeforeBackground + 1)
+        #expect(harness.nowPlaying.activeStates.count == activeStatesBeforeBackground + 1)
+        #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .fullControl))
+        #expect(harness.nowPlaying.snapshots.count == snapshotsBeforeBackground + 1)
+        #expect(harness.nowPlaying.latestSnapshot?.title == "Background Song")
+
+        harness.coordinator.handleSceneDidBecomeActive()
+        #expect(harness.audioSession.activateCalls == activateBeforeBackground + 2)
+        #expect(harness.nowPlaying.activeStates.count == activeStatesBeforeBackground + 2)
+
+        // Media services reset while playing re-activates audio session and re-asserts Now Playing.
+        let activateBeforeReset = harness.audioSession.activateCalls
+        let activeStatesBeforeReset = harness.nowPlaying.activeStates.count
+        harness.audioSession.emit(.mediaServicesWereReset)
+        await settle { harness.audioSession.activateCalls == activateBeforeReset + 1 }
+        #expect(harness.nowPlaying.activeStates.count == activeStatesBeforeReset + 1)
+        #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .fullControl))
+
+        // Media services reset after stop keeps Now Playing cleared.
+        harness.coordinator.stop()
+        let clearAfterStop = harness.nowPlaying.clearCalls
+        harness.audioSession.emit(.mediaServicesWereReset)
+        await settle { harness.nowPlaying.clearCalls == clearAfterStop + 1 }
+        #expect(harness.nowPlaying.clearCalls == clearAfterStop + 1)
+    }
+
+    // MARK: - 11. Deallocation Without Retain Cycles
 
     @Test func coordinatorDeallocatesWithoutRetainCycles() async throws {
         let container = try ModelContainerFactory.makeInMemory()

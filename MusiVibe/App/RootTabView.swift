@@ -5,6 +5,7 @@ import SwiftUI
 struct RootTabView: View {
     @Bindable var container: AppContainer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     private var isFullScreenPlayerPresented: Bool {
         container.playerCoordinator.hasActiveSession && container.playerCoordinator.isPlayerExpanded
@@ -74,6 +75,18 @@ struct RootTabView: View {
                 colorExtractor: container.artworkColorExtractor
             )
         }
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .background:
+                container.playerCoordinator.handleSceneDidEnterBackground()
+            case .active:
+                container.playerCoordinator.handleSceneDidBecomeActive()
+            case .inactive:
+                break
+            @unknown default:
+                break
+            }
+        }
     }
 
     @ViewBuilder
@@ -121,9 +134,9 @@ struct RootTabView: View {
     ) -> some View {
         NavigationStack {
             content()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(AppColors.backgroundPrimary)
                 .navigationTitle(tab.localizedTitleKey)
+                .navigationBarTitleDisplayMode(.inline)
         }
     }
 

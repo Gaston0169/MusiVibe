@@ -31,7 +31,7 @@ struct DiscoverView: View {
                     moreTrendingSection
                 }
             }
-            .padding(.top, 8)
+            .padding(.top, 4)
             .padding(.bottom, AppMetrics.borderlessControlPadding)
         }
         .background(AppColors.backgroundPrimary)

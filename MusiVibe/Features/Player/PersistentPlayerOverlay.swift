@@ -207,6 +207,7 @@ struct PersistentPlayerOverlay: View {
 
                         // Single stable `PersistentWebViewHost` branch shared across expanded, floating, and PiP modes.
                         PersistentWebViewHost(webView: webView)
+                            .allowsHitTesting(false)
                             .frame(
                                 width: currentVideoSize.width,
                                 height: currentVideoSize.height

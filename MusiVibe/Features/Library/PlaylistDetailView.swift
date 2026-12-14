@@ -160,10 +160,11 @@ struct PlaylistDetailView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .contentMargins(.top, 8, for: .scrollContent)
             }
         }
         .navigationTitle(detail?.name ?? "")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .onChange(of: detail?.tracks.isEmpty ?? true) { _, isEmpty in
             if isEmpty {
                 editMode?.wrappedValue = .inactive

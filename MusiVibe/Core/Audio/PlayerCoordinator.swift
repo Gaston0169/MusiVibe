@@ -22,6 +22,25 @@ private final class CancellableTaskBag {
     }
 }
 
+/// Non-isolated RAII holder cancelling a single replaceable task on deallocation.
+private final class SingleTaskCanceller {
+    private var task: Task<Void, Never>?
+
+    deinit {
+        cancel()
+    }
+
+    func replace(with newTask: Task<Void, Never>?) {
+        task?.cancel()
+        task = newTask
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+}
+
 /// Single source of truth for MusiVibe audio/video playback, queue orchestration,
 /// system session/Now Playing coordination, non-embeddable auto-skip, and history recording.
 @MainActor
@@ -54,6 +73,7 @@ final class PlayerCoordinator {
     @ObservationIgnored private var recordedPlaySessionID: UUID? = nil
     @ObservationIgnored private var currentPlaySessionID: UUID? = nil
     @ObservationIgnored private let taskBag = CancellableTaskBag()
+    @ObservationIgnored private let nowPlayingReassertCanceller = SingleTaskCanceller()
 
     var isPlaying: Bool { playbackState == .playing }
     var isLoading: Bool { playbackState == .loading }
@@ -126,6 +146,11 @@ final class PlayerCoordinator {
         case .idle, .failed:
             startTrack(track, autoPlay: true)
         case .loading, .playing, .paused:
+            if let activeEngineKind {
+                nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))
+                syncNowPlayingQueueAvailability()
+                syncNowPlaying()
+            }
             activeEngine?.play()
         }
     }
@@ -236,6 +261,7 @@ final class PlayerCoordinator {
     }
 
     func stop() {
+        nowPlayingReassertCanceller.cancel()
         activeEngineKind = nil
         youTubeEngine.stop()
         directAudioEngine.stop()
@@ -256,7 +282,38 @@ final class PlayerCoordinator {
     }
 
     func tearDown() {
+        nowPlayingReassertCanceller.cancel()
         taskBag.cancelAll()
+    }
+
+    /// Re-asserts audio session and MusiVibe Now Playing ownership when moving to background or locking the screen.
+    func handleSceneDidEnterBackground() {
+        guard hasActiveSession, let activeEngineKind else {
+            nowPlayingController.clear()
+            return
+        }
+        if isPlaying {
+            try? audioSessionManager.activateForPlayback()
+        }
+        nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))
+        syncNowPlayingQueueAvailability()
+        syncNowPlaying()
+    }
+
+    /// Re-syncs audio session, MusiVibe Now Playing ownership, and YouTube playback state upon returning active.
+    func handleSceneDidBecomeActive() {
+        guard hasActiveSession, let activeEngineKind else {
+            return
+        }
+        if isPlaying {
+            try? audioSessionManager.activateForPlayback()
+        }
+        nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))
+        syncNowPlayingQueueAvailability()
+        syncNowPlaying()
+        if activeEngineKind == .youTube {
+            (youTubeEngine as? YouTubePlayerEngine)?.syncPlaybackState()
+        }
     }
 
     // MARK: - Private Routing & Event Handling
@@ -328,13 +385,16 @@ final class PlayerCoordinator {
     }
 
     private func startTrack(_ track: Track, autoPlay: Bool) {
+        nowPlayingReassertCanceller.cancel()
         let targetKind = Self.engineKind(for: track.source)
 
         if let previousKind = activeEngineKind, previousKind != targetKind {
             // Update `activeEngineKind` before stopping the previous engine so any `.idle`
-            // event emitted by `stop()` is discarded as stale.
+            // event emitted by `stop()` is discarded as stale, and clear Now Playing to
+            // prevent stale metadata or remote commands across source switches.
             activeEngineKind = targetKind
             engine(for: previousKind).stop()
+            nowPlayingController.clear()
         } else {
             activeEngineKind = targetKind
         }
@@ -381,7 +441,12 @@ final class PlayerCoordinator {
                 playbackState = .playing
                 skippedUnplayableTrackIDs.removeAll()
                 recordCurrentTrackPlayIfNeeded()
+                nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: sourceKind))
+                syncNowPlayingQueueAvailability()
                 syncNowPlaying()
+                if sourceKind == .youTube {
+                    scheduleNowPlayingOwnershipReassertion()
+                }
 
             case .paused, .loading, .idle:
                 playbackState = newState
@@ -477,6 +542,18 @@ final class PlayerCoordinator {
 
         case .routeChanged(.newDeviceAvailable), .routeChanged(.other):
             break
+
+        case .mediaServicesWereReset:
+            guard hasActiveSession, let activeEngineKind else {
+                nowPlayingController.clear()
+                return
+            }
+            if isPlaying || isLoading {
+                try? audioSessionManager.activateForPlayback()
+            }
+            nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))
+            syncNowPlayingQueueAvailability()
+            syncNowPlaying()
         }
     }
 
@@ -532,5 +609,28 @@ final class PlayerCoordinator {
             hasNext: queue.hasNext,
             hasPrevious: queue.hasPrevious
         )
+    }
+
+    /// Re-publishes MusiVibe Now Playing state shortly after WebKit video playback begins
+    /// so iOS WebKit's internal HTML5 media session cannot overwrite MusiVibe's Lock Screen card.
+    private func scheduleNowPlayingOwnershipReassertion() {
+        let sessionID = currentPlaySessionID
+        nowPlayingReassertCanceller.replace(with: Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+            } catch {
+                return
+            }
+            guard let self,
+                  !Task.isCancelled,
+                  self.hasActiveSession,
+                  self.currentPlaySessionID == sessionID,
+                  let activeKind = self.activeEngineKind else {
+                return
+            }
+            self.nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeKind))
+            self.syncNowPlayingQueueAvailability()
+            self.syncNowPlaying()
+        })
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import MediaPlayer
+import UIKit
 
 /// Main-actor contract coordinating Lock Screen, Control Center, and headphone media controls.
 @MainActor
@@ -14,7 +15,7 @@ protocol NowPlayingControlling: AnyObject {
 /// Testable boundary around `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`.
 @MainActor
 protocol NowPlayingPlatformAdapter: AnyObject {
-    func setNowPlayingInfo(_ info: [String: Any]?)
+    func setNowPlayingInfo(_ info: [String: Any]?, playbackState: MPNowPlayingPlaybackState)
     func configureRemoteCommands(
         isActive: Bool,
         allowPositionScrubbing: Bool,
@@ -34,13 +35,34 @@ private struct RegisteredCommandTokens {
     let changePlaybackPosition: Any
 }
 
+/// Non-isolated RAII canceller for in-flight artwork loads on deallocation.
+private final class ArtworkLoadTaskHolder {
+    private var task: Task<Void, Never>?
+
+    deinit {
+        cancel()
+    }
+
+    func replace(with newTask: Task<Void, Never>?) {
+        task?.cancel()
+        task = newTask
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+}
+
 /// System implementation driving `MPNowPlayingInfoCenter.default()` and `MPRemoteCommandCenter.shared()`.
 @MainActor
 final class SystemNowPlayingPlatformAdapter: NowPlayingPlatformAdapter {
     private var registeredTokens: RegisteredCommandTokens?
 
-    func setNowPlayingInfo(_ info: [String: Any]?) {
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    func setNowPlayingInfo(_ info: [String: Any]?, playbackState: MPNowPlayingPlaybackState) {
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = info
+        center.playbackState = playbackState
     }
 
     func configureRemoteCommands(
@@ -58,6 +80,7 @@ final class SystemNowPlayingPlatformAdapter: NowPlayingPlatformAdapter {
         removeRegisteredTargets()
 
         let commandCenter = MPRemoteCommandCenter.shared()
+        disableUnusedCommands(on: commandCenter)
         registeredTokens = Self.registerTargets(on: commandCenter, onCommand: onCommand)
 
         commandCenter.playCommand.isEnabled = true
@@ -78,6 +101,22 @@ final class SystemNowPlayingPlatformAdapter: NowPlayingPlatformAdapter {
         commandCenter.nextTrackCommand.isEnabled = false
         commandCenter.previousTrackCommand.isEnabled = false
         commandCenter.changePlaybackPositionCommand.isEnabled = false
+        disableUnusedCommands(on: commandCenter)
+    }
+
+    private func disableUnusedCommands(on commandCenter: MPRemoteCommandCenter) {
+        commandCenter.stopCommand.isEnabled = false
+        commandCenter.skipForwardCommand.isEnabled = false
+        commandCenter.skipBackwardCommand.isEnabled = false
+        commandCenter.seekForwardCommand.isEnabled = false
+        commandCenter.seekBackwardCommand.isEnabled = false
+        commandCenter.ratingCommand.isEnabled = false
+        commandCenter.likeCommand.isEnabled = false
+        commandCenter.dislikeCommand.isEnabled = false
+        commandCenter.bookmarkCommand.isEnabled = false
+        commandCenter.changePlaybackRateCommand.isEnabled = false
+        commandCenter.changeRepeatModeCommand.isEnabled = false
+        commandCenter.changeShuffleModeCommand.isEnabled = false
     }
 
     private func removeRegisteredTargets() {
@@ -139,12 +178,15 @@ final class SystemNowPlayingPlatformAdapter: NowPlayingPlatformAdapter {
     }
 }
 
-/// Coordinates Now Playing metadata updates and system remote playback commands.
+/// Coordinates exclusive MusiVibe Now Playing metadata, artwork, playback state, and system remote commands.
 @MainActor
 final class NowPlayingController: NowPlayingControlling {
+    typealias ArtworkDataLoader = @Sendable (URL) async -> Data?
+
     let commands: AsyncStream<RemotePlaybackCommand>
     private let continuation: AsyncStream<RemotePlaybackCommand>.Continuation
     private let adapter: any NowPlayingPlatformAdapter
+    private let artworkDataLoader: ArtworkDataLoader
 
     private(set) var isActive: Bool = false
     private(set) var mode: NowPlayingMode = .fullControl
@@ -152,11 +194,22 @@ final class NowPlayingController: NowPlayingControlling {
     private(set) var hasPrevious: Bool = false
     private(set) var lastSnapshot: NowPlayingSnapshot?
 
-    init(adapter: any NowPlayingPlatformAdapter = SystemNowPlayingPlatformAdapter()) {
+    private var cachedArtworkURL: URL?
+    private var cachedArtworkImage: UIImage?
+    private var inFlightArtworkURL: URL?
+    private var failedArtworkURL: URL?
+    private var artworkRequestGeneration: UInt64 = 0
+    private let artworkTaskHolder = ArtworkLoadTaskHolder()
+
+    init(
+        adapter: any NowPlayingPlatformAdapter = SystemNowPlayingPlatformAdapter(),
+        artworkDataLoader: ArtworkDataLoader? = nil
+    ) {
         let (stream, continuation) = AsyncStream.makeStream(of: RemotePlaybackCommand.self)
         self.commands = stream
         self.continuation = continuation
         self.adapter = adapter
+        self.artworkDataLoader = artworkDataLoader ?? Self.defaultArtworkDataLoader
     }
 
     deinit {
@@ -167,15 +220,42 @@ final class NowPlayingController: NowPlayingControlling {
         self.isActive = active
         self.mode = mode
         applyRemoteCommandConfiguration()
+        if !active {
+            artworkRequestGeneration &+= 1
+            artworkTaskHolder.cancel()
+            inFlightArtworkURL = nil
+            failedArtworkURL = nil
+        }
     }
 
     func update(with snapshot: NowPlayingSnapshot?) {
         lastSnapshot = snapshot
         guard let snapshot else {
-            adapter.setNowPlayingInfo(nil)
+            resetArtworkState()
+            adapter.setNowPlayingInfo(nil, playbackState: .stopped)
             return
         }
-        adapter.setNowPlayingInfo(Self.buildNowPlayingInfo(from: snapshot))
+
+        let validatedArtworkURL = ArtworkURLResolver.validatedURL(from: snapshot.artworkURL)
+        let currentArtwork = resolvedMediaItemArtwork(for: validatedArtworkURL)
+        let playbackState = Self.playbackState(for: snapshot)
+        adapter.setNowPlayingInfo(
+            Self.buildNowPlayingInfo(from: snapshot, artwork: currentArtwork),
+            playbackState: playbackState
+        )
+
+        guard let validatedArtworkURL else {
+            resetArtworkState()
+            return
+        }
+
+        if validatedArtworkURL == cachedArtworkURL
+            || validatedArtworkURL == inFlightArtworkURL
+            || validatedArtworkURL == failedArtworkURL {
+            return
+        }
+
+        loadArtwork(for: validatedArtworkURL)
     }
 
     func updateQueueAvailability(hasNext: Bool, hasPrevious: Bool) {
@@ -191,11 +271,25 @@ final class NowPlayingController: NowPlayingControlling {
         lastSnapshot = nil
         hasNext = false
         hasPrevious = false
-        adapter.setNowPlayingInfo(nil)
+        resetArtworkState()
+        adapter.setNowPlayingInfo(nil, playbackState: .stopped)
         adapter.tearDownRemoteCommands()
     }
 
-    nonisolated static func buildNowPlayingInfo(from snapshot: NowPlayingSnapshot) -> [String: Any] {
+    nonisolated static func playbackState(for snapshot: NowPlayingSnapshot?) -> MPNowPlayingPlaybackState {
+        guard let snapshot else {
+            return .stopped
+        }
+        guard snapshot.playbackRate.isFinite, snapshot.playbackRate > 0 else {
+            return .paused
+        }
+        return .playing
+    }
+
+    nonisolated static func buildNowPlayingInfo(
+        from snapshot: NowPlayingSnapshot,
+        artwork: MPMediaItemArtwork? = nil
+    ) -> [String: Any] {
         let elapsed = snapshot.elapsedTime.isFinite ? max(0, snapshot.elapsedTime) : 0
         let rate = snapshot.playbackRate.isFinite ? max(0, snapshot.playbackRate) : 0
 
@@ -203,11 +297,17 @@ final class NowPlayingController: NowPlayingControlling {
             MPMediaItemPropertyTitle: snapshot.title,
             MPMediaItemPropertyArtist: snapshot.artistName,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: rate
+            MPNowPlayingInfoPropertyPlaybackRate: rate,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
         ]
 
         if let duration = snapshot.duration, duration.isFinite, duration > 0 {
             info[MPMediaItemPropertyPlaybackDuration] = duration
+        }
+
+        if let artwork {
+            info[MPMediaItemPropertyArtwork] = artwork
         }
 
         return info
@@ -236,6 +336,83 @@ final class NowPlayingController: NowPlayingControlling {
             hasPrevious: hasPrevious
         ) { command in
             continuation.yield(command)
+        }
+    }
+
+    private func resolvedMediaItemArtwork(for url: URL?) -> MPMediaItemArtwork? {
+        guard let url, url == cachedArtworkURL, let image = cachedArtworkImage else {
+            return nil
+        }
+        return Self.makeMediaItemArtwork(from: image)
+    }
+
+    private func resetArtworkState() {
+        artworkRequestGeneration &+= 1
+        artworkTaskHolder.cancel()
+        cachedArtworkURL = nil
+        cachedArtworkImage = nil
+        inFlightArtworkURL = nil
+        failedArtworkURL = nil
+    }
+
+    private func loadArtwork(for url: URL) {
+        artworkRequestGeneration &+= 1
+        let generation = artworkRequestGeneration
+        let loader = artworkDataLoader
+        cachedArtworkURL = nil
+        cachedArtworkImage = nil
+        failedArtworkURL = nil
+        inFlightArtworkURL = url
+
+        artworkTaskHolder.replace(with: Task { @MainActor [weak self] in
+            let data = await loader(url)
+            guard let self,
+                  !Task.isCancelled,
+                  self.artworkRequestGeneration == generation else {
+                return
+            }
+
+            self.inFlightArtworkURL = nil
+
+            guard let data,
+                  let image = UIImage(data: data),
+                  let activeSnapshot = self.lastSnapshot,
+                  ArtworkURLResolver.validatedURL(from: activeSnapshot.artworkURL) == url else {
+                self.failedArtworkURL = url
+                return
+            }
+
+            self.cachedArtworkURL = url
+            self.cachedArtworkImage = image
+            let artwork = Self.makeMediaItemArtwork(from: image)
+            self.adapter.setNowPlayingInfo(
+                Self.buildNowPlayingInfo(from: activeSnapshot, artwork: artwork),
+                playbackState: Self.playbackState(for: activeSnapshot)
+            )
+        })
+    }
+
+    private nonisolated static func makeMediaItemArtwork(from image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in
+            image
+        }
+    }
+
+    private nonisolated static func defaultArtworkDataLoader(for url: URL) async -> Data? {
+        guard let validated = try? URLValidator.validate(url, policy: .mediaImage) else {
+            return nil
+        }
+        var request = URLRequest(url: validated)
+        request.timeoutInterval = 10
+        request.cachePolicy = .returnCacheDataElseLoad
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return nil
+            }
+            return data
+        } catch {
+            return nil
         }
     }
 }

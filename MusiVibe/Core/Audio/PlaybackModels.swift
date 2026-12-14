@@ -84,6 +84,7 @@ enum AudioSessionEvent: Equatable, Sendable {
     case interruptionBegan
     case interruptionEnded(shouldResume: Bool)
     case routeChanged(PlaybackRouteReason)
+    case mediaServicesWereReset
 }
 
 /// Strategy used by `NowPlayingController` to coordinate system media controls.

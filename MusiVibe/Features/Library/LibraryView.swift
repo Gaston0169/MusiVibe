@@ -58,6 +58,7 @@ struct LibraryView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .contentMargins(.top, 8, for: .scrollContent)
         .searchable(
             text: $viewModel.filterText,
             prompt: LocalizedStringKey("library.filter.prompt")
@@ -358,10 +359,11 @@ struct FavoritesListView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .contentMargins(.top, 8, for: .scrollContent)
             }
         }
         .navigationTitle(LocalizedStringKey("library.favorites.title"))
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(
             text: $viewModel.filterText,
             prompt: LocalizedStringKey("library.filter.prompt")
@@ -474,10 +476,11 @@ struct ListeningHistoryView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .contentMargins(.top, 8, for: .scrollContent)
             }
         }
         .navigationTitle(LocalizedStringKey("library.history.title"))
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(
             text: $viewModel.filterText,
             prompt: LocalizedStringKey("library.filter.prompt")
