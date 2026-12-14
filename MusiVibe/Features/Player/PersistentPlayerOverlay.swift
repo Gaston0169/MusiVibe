@@ -10,7 +10,7 @@ enum PersistentVideoLayout: Sendable {
     static let floatingHeaderHeight: CGFloat = 44
     static let floatingEdgeInset: CGFloat = 12
     static let collapsedBottomClearance: CGFloat = 132
-    static let defaultFloatingVideoWidth: CGFloat = 240
+    static let defaultFloatingVideoWidth: CGFloat = 200
 
     /// Deterministic top-anchored 16:9 video frame inside the expanded full-screen player.
     /// Always satisfies `width >= AppMetrics.floatingVideoMinSide` and `height >= AppMetrics.floatingVideoMinSide`.
@@ -142,8 +142,22 @@ struct PersistentPlayerOverlay: View {
         return true
     }
 
-    private var isInlineYouTubeVisible: Bool {
-        hasActiveYouTubeWebView && !coordinator.isPictureInPictureActive
+    private var isExpandedVideoVisible: Bool {
+        hasActiveYouTubeWebView
+            && !coordinator.isPictureInPictureActive
+            && coordinator.isPlayerExpanded
+            && coordinator.isVideoVisible
+    }
+
+    private var isFloatingVideoVisible: Bool {
+        hasActiveYouTubeWebView
+            && !coordinator.isPictureInPictureActive
+            && !coordinator.isPlayerExpanded
+            && coordinator.isFloatingVideoEnabled
+    }
+
+    private var isVideoRenderedVisibly: Bool {
+        isExpandedVideoVisible || isFloatingVideoVisible
     }
 
     var body: some View {
@@ -184,18 +198,19 @@ struct PersistentPlayerOverlay: View {
                 }
 
                 if hasActiveYouTubeWebView, let webView = coordinator.youTubeWebView {
-                    let isExpanded = coordinator.isPlayerExpanded
-                    let isPiP = coordinator.isPictureInPictureActive
-                    let currentOrigin = isExpanded
+                    let showExpanded = isExpandedVideoVisible
+                    let showFloating = isFloatingVideoVisible
+                    let showVisibly = isVideoRenderedVisibly
+                    let currentOrigin = showExpanded
                         ? CGPoint(
                             x: expandedFrame.minX,
                             y: expandedFrame.minY + (reduceMotion ? 0 : interactiveCollapseOffset)
                         )
                         : resolvedFloatingOrigin
-                    let currentVideoSize = isExpanded ? expandedFrame.size : floatingVideoSize
+                    let currentVideoSize = showExpanded ? expandedFrame.size : floatingVideoSize
 
                     VStack(spacing: 0) {
-                        if !isExpanded && !isPiP {
+                        if showFloating {
                             floatingHeaderBar(
                                 trackTitle: coordinator.currentTrack?.title ?? "",
                                 width: floatingVideoSize.width,
@@ -205,7 +220,8 @@ struct PersistentPlayerOverlay: View {
                             )
                         }
 
-                        // Single stable `PersistentWebViewHost` branch shared across expanded, floating, and PiP modes.
+                        // Single stable `PersistentWebViewHost` branch shared across artwork-only,
+                        // expanded video, compact floating window, and PiP modes so playback never restarts.
                         PersistentWebViewHost(webView: webView)
                             .allowsHitTesting(false)
                             .frame(
@@ -214,33 +230,41 @@ struct PersistentPlayerOverlay: View {
                             )
                             .clipShape(
                                 RoundedRectangle(
-                                    cornerRadius: isExpanded ? AppMetrics.cardCornerRadius : 0,
+                                    cornerRadius: showExpanded ? AppMetrics.cardCornerRadius : 0,
                                     style: .continuous
                                 )
                             )
                     }
-                    .background((isExpanded || isPiP) ? Color.clear : Self.floatingChromeBackground)
+                    .background(showFloating ? Self.floatingChromeBackground : Color.clear)
                     .clipShape(
                         RoundedRectangle(
-                            cornerRadius: isExpanded ? AppMetrics.cardCornerRadius : 14,
+                            cornerRadius: showExpanded ? AppMetrics.cardCornerRadius : 14,
                             style: .continuous
                         )
                     )
                     .shadow(
-                        color: (isExpanded || isPiP) ? .clear : Color.black.opacity(0.35),
-                        radius: (isExpanded || isPiP) ? 0 : 14,
+                        color: showFloating ? Color.black.opacity(0.35) : .clear,
+                        radius: showFloating ? 14 : 0,
                         x: 0,
-                        y: (isExpanded || isPiP) ? 0 : 6
+                        y: showFloating ? 6 : 0
                     )
-                    .opacity(isPiP ? 0 : 1)
-                    .allowsHitTesting(!isPiP)
-                    .accessibilityHidden(isPiP)
+                    .opacity(showVisibly ? 1 : 0.001)
+                    .allowsHitTesting(showFloating)
+                    .accessibilityHidden(!showVisibly)
                     .offset(x: currentOrigin.x, y: currentOrigin.y)
                     .animation(
                         AppMotion.standardSpring(reduceMotion: reduceMotion),
                         value: coordinator.isPlayerExpanded
                     )
-                    .zIndex(2)
+                    .animation(
+                        AppMotion.standardSpring(reduceMotion: reduceMotion),
+                        value: coordinator.isVideoVisible
+                    )
+                    .animation(
+                        AppMotion.standardSpring(reduceMotion: reduceMotion),
+                        value: coordinator.isFloatingVideoEnabled
+                    )
+                    .zIndex(showVisibly ? 2 : 0)
                 }
             }
             .frame(
@@ -248,7 +272,7 @@ struct PersistentPlayerOverlay: View {
                 height: containerSize.height,
                 alignment: .topLeading
             )
-            .allowsHitTesting(coordinator.isPlayerExpanded || isInlineYouTubeVisible)
+            .allowsHitTesting(coordinator.isPlayerExpanded || isFloatingVideoVisible)
             .onChange(of: containerSize) { _, newSize in
                 guard let savedOrigin = floatingOrigin else {
                     return
@@ -321,7 +345,7 @@ struct PersistentPlayerOverlay: View {
             .contentShape(Rectangle())
 
             Button {
-                stopPlayback()
+                hideFloatingVideo()
             } label: {
                 Image(systemName: "xmark")
                     .font(.subheadline.weight(.semibold))
@@ -333,7 +357,7 @@ struct PersistentPlayerOverlay: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(LocalizedStringKey("player.floating.close"))
+            .accessibilityLabel(LocalizedStringKey("player.floating.hide"))
         }
         .frame(width: width, height: PersistentVideoLayout.floatingHeaderHeight)
         .background(Self.floatingChromeBackground)
@@ -374,11 +398,10 @@ struct PersistentPlayerOverlay: View {
         }
     }
 
-    private func stopPlayback() {
-        interactiveCollapseOffset = 0
+    private func hideFloatingVideo() {
         floatingDragDelta = .zero
         withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
-            coordinator.stop()
+            coordinator.hideFloatingVideo()
         }
     }
 }

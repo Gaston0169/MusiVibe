@@ -127,7 +127,7 @@ struct FullScreenPlayerView: View {
 
                             transportControls
 
-                            upNextFooterButton
+                            footerActionsSection
                         }
                         .padding(.horizontal, AppMetrics.screenHorizontalPadding)
                         .padding(.top, 20)
@@ -242,13 +242,13 @@ struct FullScreenPlayerView: View {
     @ViewBuilder
     private func mediaStage(for track: Track) -> some View {
         switch track.source {
-        case .youTube where !coordinator.isPictureInPictureActive:
+        case .youTube where coordinator.isVideoVisible && !coordinator.isPictureInPictureActive:
             // Transparent reserved slot matching `PersistentVideoLayout.expandedVideoFrame` 1:1.
             // Zero UI controls or overlays are ever placed over the hosted YouTube WKWebView.
             Color.clear
                 .frame(width: videoSlotSize.width, height: videoSlotSize.height)
 
-        case .youTube:
+        case .youTube where coordinator.isPictureInPictureActive:
             let labelAllowance: CGFloat = dynamicTypeSize.isAccessibilitySize ? 96 : 40
             let artworkSide = min(videoSlotSize.width, max(64, videoSlotSize.height - labelAllowance))
             VStack(spacing: 10) {
@@ -269,12 +269,13 @@ struct FullScreenPlayerView: View {
                 .padding(.horizontal, AppMetrics.screenHorizontalPadding)
             }
 
-        case .directAudio:
+        case .youTube, .directAudio:
             ArtworkImageView(
                 url: track.artworkURL,
                 size: min(videoSlotSize.width, videoSlotSize.height),
                 cornerRadius: AppMetrics.cardCornerRadius
             )
+            .shadow(color: Color.black.opacity(0.35), radius: 18, x: 0, y: 10)
         }
     }
 
@@ -639,7 +640,83 @@ struct FullScreenPlayerView: View {
         .accessibilityAddTraits(coordinator.repeatMode == .off ? [] : .isSelected)
     }
 
-    // MARK: - Up Next Footer
+    // MARK: - Video Mode & Up Next Footer
+
+    private var footerActionsSection: some View {
+        GlassEffectContainer(spacing: 12) {
+            VStack(spacing: 12) {
+                if coordinator.isYouTubeSourceActive {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(spacing: 10) {
+                            videoModeToggleButton
+                            floatingVideoToggleButton
+                        }
+                    } else {
+                        HStack(spacing: 10) {
+                            videoModeToggleButton
+                            floatingVideoToggleButton
+                        }
+                    }
+                }
+
+                upNextFooterButton
+            }
+        }
+    }
+
+    private var videoModeToggleButton: some View {
+        Button {
+            withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
+                coordinator.toggleVideoVisibility()
+            }
+        } label: {
+            Label(
+                LocalizedStringKey(
+                    coordinator.isVideoVisible ? "player.video.hide" : "player.video.show"
+                ),
+                systemImage: coordinator.isVideoVisible ? "photo.fill" : "play.rectangle.fill"
+            )
+            .font(AppTypography.rowSubtitle.weight(.semibold))
+            .foregroundStyle(coordinator.isVideoVisible ? AppColors.brandAccent : .white)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .frame(
+                minWidth: AppMetrics.minTouchTarget,
+                minHeight: AppMetrics.minTouchTarget
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .musivibeGlass(.interactiveClear, in: Capsule())
+        .accessibilityAddTraits(coordinator.isVideoVisible ? .isSelected : [])
+    }
+
+    private var floatingVideoToggleButton: some View {
+        Button {
+            withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
+                coordinator.toggleFloatingVideo()
+            }
+        } label: {
+            Label(
+                LocalizedStringKey("player.video.mini_window"),
+                systemImage: coordinator.isFloatingVideoEnabled ? "pip.fill" : "pip"
+            )
+            .font(AppTypography.rowSubtitle.weight(.semibold))
+            .foregroundStyle(coordinator.isFloatingVideoEnabled ? AppColors.brandAccent : .white)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .frame(
+                minWidth: AppMetrics.minTouchTarget,
+                minHeight: AppMetrics.minTouchTarget
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .musivibeGlass(.interactiveClear, in: Capsule())
+        .accessibilityAddTraits(coordinator.isFloatingVideoEnabled ? .isSelected : [])
+    }
 
     private var upNextFooterButton: some View {
         Button {

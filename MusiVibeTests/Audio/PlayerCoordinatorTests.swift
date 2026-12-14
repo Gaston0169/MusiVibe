@@ -768,6 +768,49 @@ struct PlayerCoordinatorTests {
         #expect(harness.nowPlaying.clearCalls == clearAfterStop + 1)
     }
 
+    @Test func artworkFirstVideoAndFloatingMiniWindowTogglesBehaveCleanly() throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        #expect(harness.coordinator.isVideoVisible == false)
+        #expect(harness.coordinator.isFloatingVideoEnabled == false)
+        #expect(harness.coordinator.isYouTubeSourceActive == false)
+
+        let ytTrack = Self.makeYouTubeTrack(id: "vid-toggle-1", videoID: "toggleVid01")
+        harness.coordinator.play(ytTrack)
+        #expect(harness.coordinator.isYouTubeSourceActive == true)
+        #expect(harness.coordinator.isVideoVisible == false)
+        #expect(harness.coordinator.isFloatingVideoEnabled == false)
+
+        // Enabling floating mini window also enables video visibility.
+        harness.coordinator.toggleFloatingVideo()
+        #expect(harness.coordinator.isFloatingVideoEnabled == true)
+        #expect(harness.coordinator.isVideoVisible == true)
+
+        // Hiding floating window keeps playback active and video preference intact.
+        harness.coordinator.hideFloatingVideo()
+        #expect(harness.coordinator.isFloatingVideoEnabled == false)
+        #expect(harness.coordinator.isVideoVisible == true)
+        #expect(harness.coordinator.hasActiveSession == true)
+
+        // Re-enabling floating window then turning video off hides both cleanly.
+        harness.coordinator.toggleFloatingVideo()
+        #expect(harness.coordinator.isFloatingVideoEnabled == true)
+        harness.coordinator.toggleVideoVisibility()
+        #expect(harness.coordinator.isVideoVisible == false)
+        #expect(harness.coordinator.isFloatingVideoEnabled == false)
+
+        // Switching to direct audio reports `isYouTubeSourceActive == false`.
+        let directTrack = try Self.makeDirectAudioTrack(id: "direct-toggle-1")
+        harness.coordinator.play(directTrack)
+        #expect(harness.coordinator.isYouTubeSourceActive == false)
+
+        // Stopping resets floating window state.
+        harness.coordinator.toggleFloatingVideo()
+        harness.coordinator.stop()
+        #expect(harness.coordinator.isFloatingVideoEnabled == false)
+    }
+
     // MARK: - 11. Deallocation Without Retain Cycles
 
     @Test func coordinatorDeallocatesWithoutRetainCycles() async throws {

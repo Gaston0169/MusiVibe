@@ -439,6 +439,7 @@ final class YouTubePlayerEngine: PlaybackEngine {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         configuration.allowsPictureInPictureMediaPlayback = true
+        configuration.allowsAirPlayForMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.userContentController.add(proxy, name: YouTubePlayerBridge.messageHandlerName)

@@ -211,6 +211,29 @@ struct PlayerLayoutAndViewsTests {
             libraryViewModel: container.libraryViewModel,
             colorExtractor: container.artworkColorExtractor
         )
+
+        // Verify artwork-first default, expanded video, and compact floating mini-window modes construct cleanly.
+        #expect(container.playerCoordinator.isVideoVisible == false)
+        #expect(container.playerCoordinator.isFloatingVideoEnabled == false)
+
+        container.playerCoordinator.isPlayerExpanded = true
+        container.playerCoordinator.toggleVideoVisibility()
+        _ = FullScreenPlayerView(
+            coordinator: container.playerCoordinator,
+            libraryViewModel: container.libraryViewModel,
+            palette: .defaultDark,
+            videoSlotSize: CGSize(width: 361, height: 203),
+            headerHeight: PersistentVideoLayout.expandedHeaderHeight,
+            onCollapse: {}
+        )
+
+        container.playerCoordinator.isPlayerExpanded = false
+        container.playerCoordinator.toggleFloatingVideo()
+        _ = PersistentPlayerOverlay(
+            coordinator: container.playerCoordinator,
+            libraryViewModel: container.libraryViewModel,
+            colorExtractor: container.artworkColorExtractor
+        )
         _ = LibraryView(
             viewModel: container.libraryViewModel,
             playerCoordinator: container.playerCoordinator

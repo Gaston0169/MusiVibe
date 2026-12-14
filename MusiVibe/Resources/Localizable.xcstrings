@@ -1185,22 +1185,6 @@
         }
       }
     },
-    "player.floating.close": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop Playback"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arrêter la lecture"
-          }
-        }
-      }
-    },
     "player.floating.expand": {
       "localizations": {
         "en": {
@@ -1213,6 +1197,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Agrandir le lecteur"
+          }
+        }
+      }
+    },
+    "player.floating.hide": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide mini window"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Masquer la petite fenêtre"
           }
         }
       }
@@ -1469,6 +1469,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "À suivre"
+          }
+        }
+      }
+    },
+    "player.video.hide": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Artwork"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher la pochette"
+          }
+        }
+      }
+    },
+    "player.video.mini_window": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mini Window"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Petite fenêtre"
+          }
+        }
+      }
+    },
+    "player.video.show": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Video"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher la vidéo"
           }
         }
       }

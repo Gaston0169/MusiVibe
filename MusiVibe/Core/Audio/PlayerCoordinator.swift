@@ -60,6 +60,8 @@ final class PlayerCoordinator {
     private(set) var queue: PlaybackQueueManager = PlaybackQueueManager()
     private(set) var isPictureInPictureActive: Bool = false
     var isPlayerExpanded: Bool = false
+    var isVideoVisible: Bool = false
+    var isFloatingVideoEnabled: Bool = false
     private(set) var inlineNotice: PlaybackNotice? = nil
 
     private enum ActiveEngineKind: Equatable {
@@ -81,6 +83,12 @@ final class PlayerCoordinator {
     var repeatMode: RepeatMode { queue.repeatMode }
     var isShuffled: Bool { queue.isShuffled }
     var hasActiveSession: Bool { currentTrack != nil }
+    var isYouTubeSourceActive: Bool {
+        guard case .youTube = currentTrack?.source else {
+            return false
+        }
+        return true
+    }
     var youTubeWebView: WKWebView? { (youTubeEngine as? YouTubePlayerEngine)?.webView }
 
     init(
@@ -260,6 +268,26 @@ final class PlayerCoordinator {
         inlineNotice = nil
     }
 
+    /// Toggles YouTube video visibility inside the player. Hiding video also hides the compact floating window.
+    func toggleVideoVisibility() {
+        isVideoVisible.toggle()
+        if !isVideoVisible {
+            isFloatingVideoEnabled = false
+        }
+    }
+
+    /// Toggles the optional compact floating video window when the player is collapsed.
+    func toggleFloatingVideo() {
+        isFloatingVideoEnabled.toggle()
+        if isFloatingVideoEnabled {
+            isVideoVisible = true
+        }
+    }
+
+    func hideFloatingVideo() {
+        isFloatingVideoEnabled = false
+    }
+
     func stop() {
         nowPlayingReassertCanceller.cancel()
         activeEngineKind = nil
@@ -271,6 +299,7 @@ final class PlayerCoordinator {
         duration = nil
         isPictureInPictureActive = false
         isPlayerExpanded = false
+        isFloatingVideoEnabled = false
         wasPlayingBeforeInterruption = false
         skippedUnplayableTrackIDs.removeAll()
         currentPlaySessionID = nil

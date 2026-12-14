@@ -273,6 +273,7 @@ struct PlaybackEnginesTests {
 
         #expect(config.allowsInlineMediaPlayback == true)
         #expect(config.allowsPictureInPictureMediaPlayback == true)
+        #expect(config.allowsAirPlayForMediaPlayback == true)
         #expect(config.mediaTypesRequiringUserActionForPlayback == [])
         #expect(config.defaultWebpagePreferences.allowsContentJavaScript == true)
         #expect(engine.webView.isUserInteractionEnabled == false)
