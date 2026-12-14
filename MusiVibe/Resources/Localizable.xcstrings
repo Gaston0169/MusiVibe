@@ -1233,6 +1233,38 @@
         }
       }
     },
+    "player.badge.local_audio": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Audio"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio local"
+          }
+        }
+      }
+    },
+    "player.badge.video": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video Active"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vidéo active"
+          }
+        }
+      }
+    },
     "player.collapse": {
       "localizations": {
         "en": {
@@ -1661,6 +1693,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Afficher la vidéo"
+          }
+        }
+      }
+    },
+    "player.volume.label": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volume"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volume"
           }
         }
       }

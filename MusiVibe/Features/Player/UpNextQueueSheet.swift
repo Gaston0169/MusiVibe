@@ -6,6 +6,7 @@ struct UpNextQueueSheet: View {
     @Bindable var libraryViewModel: LibraryViewModel
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editMode: EditMode = .inactive
 
     var body: some View {
@@ -23,6 +24,13 @@ struct UpNextQueueSheet: View {
                     } header: {
                         Text(LocalizedStringKey("player.up_next.now_playing"))
                             .accessibilityAddTraits(.isHeader)
+                    }
+
+                    Section {
+                        playbackModeButtons
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     }
                 }
 
@@ -123,5 +131,69 @@ struct UpNextQueueSheet: View {
         .environment(\.editMode, $editMode)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder
+    private var playbackModeButtons: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: AppMetrics.bezelControlPadding) {
+                shuffleModeButton
+                repeatModeButton
+            }
+        } else {
+            HStack(spacing: AppMetrics.bezelControlPadding) {
+                shuffleModeButton
+                repeatModeButton
+            }
+        }
+    }
+
+    private var shuffleModeButton: some View {
+        Button {
+            coordinator.toggleShuffle()
+        } label: {
+            Label(LocalizedStringKey("player.shuffle"), systemImage: "shuffle")
+                .font(AppTypography.rowSubtitle.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(
+                    minWidth: AppMetrics.minTouchTarget,
+                    maxWidth: .infinity,
+                    minHeight: AppMetrics.minTouchTarget
+                )
+        }
+        .buttonStyle(.bordered)
+        .tint(coordinator.isShuffled ? AppColors.brandAccent : AppColors.labelSecondary)
+        .accessibilityAddTraits(coordinator.isShuffled ? .isSelected : [])
+    }
+
+    private var repeatModeButton: some View {
+        let symbolName = coordinator.repeatMode == .one ? "repeat.1" : "repeat"
+        let titleKey: LocalizedStringKey
+        switch coordinator.repeatMode {
+        case .off:
+            titleKey = LocalizedStringKey("player.repeat.off")
+        case .all:
+            titleKey = LocalizedStringKey("player.repeat.all")
+        case .one:
+            titleKey = LocalizedStringKey("player.repeat.one")
+        }
+
+        return Button {
+            coordinator.cycleRepeatMode()
+        } label: {
+            Label(titleKey, systemImage: symbolName)
+                .font(AppTypography.rowSubtitle.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(
+                    minWidth: AppMetrics.minTouchTarget,
+                    maxWidth: .infinity,
+                    minHeight: AppMetrics.minTouchTarget
+                )
+        }
+        .buttonStyle(.bordered)
+        .tint(coordinator.repeatMode == .off ? AppColors.labelSecondary : AppColors.brandAccent)
+        .accessibilityAddTraits(coordinator.repeatMode == .off ? [] : .isSelected)
     }
 }

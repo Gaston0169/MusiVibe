@@ -192,6 +192,7 @@ struct PlayerLayoutAndViewsTests {
         container.playerCoordinator.play(track)
 
         _ = AirPlayRoutePickerView()
+        _ = SystemVolumeSliderView()
         _ = MiniPlayerAccessoryView(coordinator: container.playerCoordinator, onExpand: {})
         _ = UpNextQueueSheet(
             coordinator: container.playerCoordinator,
@@ -233,6 +234,26 @@ struct PlayerLayoutAndViewsTests {
             coordinator: container.playerCoordinator,
             libraryViewModel: container.libraryViewModel,
             colorExtractor: container.artworkColorExtractor
+        )
+
+        // Verify direct audio (local file) renders cleanly in the redesigned player with volume and bottom utility bar.
+        let localURL = try #require(URL(string: "file:///tmp/local-track.m4a"))
+        let localTrack = Track(
+            id: "local-ui-track-1",
+            title: "Midnight Drive",
+            artistName: "Local Audio",
+            durationSeconds: 185,
+            source: .directAudio(url: localURL)
+        )
+        container.playerCoordinator.play(localTrack)
+        container.playerCoordinator.isPlayerExpanded = true
+        _ = FullScreenPlayerView(
+            coordinator: container.playerCoordinator,
+            libraryViewModel: container.libraryViewModel,
+            palette: .defaultDark,
+            videoSlotSize: CGSize(width: 361, height: 203),
+            headerHeight: PersistentVideoLayout.expandedHeaderHeight,
+            onCollapse: {}
         )
         _ = LibraryView(
             viewModel: container.libraryViewModel,

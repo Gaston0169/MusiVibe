@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Pure time formatting helpers for playback scrubber elapsed and remaining labels.
 enum PlayerTimeFormatter: Sendable {
@@ -34,9 +35,9 @@ enum PlayerTimeFormatter: Sendable {
     }
 }
 
-/// Always-dark immersive full-screen player surface with adaptive WCAG-backed backdrop,
-/// deterministic media slot matching `PersistentVideoLayout`, interactive scrubber,
-/// and `GlassEffectContainer` transport controls.
+/// Always-dark immersive full-screen player surface with charcoal artwork-tinted backdrop,
+/// centered rounded square artwork by default (or unobstructed 16:9 YouTube video slot on demand),
+/// slim interactive scrubber, iconic 3-button transport row, hardware volume slider, and 3-icon utility bar.
 struct FullScreenPlayerView: View {
     private enum ActivePlayerSheet: Identifiable {
         case upNext
@@ -52,11 +53,19 @@ struct FullScreenPlayerView: View {
         }
     }
 
+    private struct StatusBadge {
+        let symbolName: String
+        let titleKey: String
+    }
+
     private static let secondaryLabelColor = Color(
         red: 161.0 / 255.0,
         green: 161.0 / 255.0,
         blue: 170.0 / 255.0
     )
+
+    private static let horizontalPadding: CGFloat = 28
+    private static let charcoalScrimFloor: Double = 0.62
 
     @Bindable var coordinator: PlayerCoordinator
     @Bindable var libraryViewModel: LibraryViewModel
@@ -96,46 +105,51 @@ struct FullScreenPlayerView: View {
         self.onInteractiveDragChanged = onInteractiveDragChanged
     }
 
+    private var isShowingExpandedYouTubeVideo: Bool {
+        coordinator.isYouTubeSourceActive
+            && coordinator.isVideoVisible
+            && !coordinator.isPictureInPictureActive
+    }
+
     var body: some View {
-        ZStack {
-            adaptiveBackdrop
+        GeometryReader { proxy in
+            let containerSize = proxy.size
+            let useScrollableControls = dynamicTypeSize.isAccessibilitySize || containerSize.height < 640
 
-            if let track = coordinator.currentTrack {
-                VStack(spacing: 0) {
-                    headerBar
-                        .frame(height: headerHeight)
-                        .padding(.horizontal, AppMetrics.screenHorizontalPadding)
-                        .simultaneousGesture(collapseDragGesture)
+            ZStack {
+                adaptiveBackdrop
 
-                    Spacer()
-                        .frame(height: PersistentVideoLayout.expandedMediaTopSpacing)
+                if let track = coordinator.currentTrack {
+                    VStack(spacing: 0) {
+                        headerGrabberBar
+                            .frame(height: headerHeight)
+                            .simultaneousGesture(collapseDragGesture)
 
-                    mediaStage(for: track)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: videoSlotSize.height)
-                        .simultaneousGesture(collapseDragGesture)
+                        Spacer()
+                            .frame(height: PersistentVideoLayout.expandedMediaTopSpacing)
 
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 20) {
-                            if let notice = coordinator.inlineNotice {
-                                inlineNoticeBanner(notice)
+                        mediaStage(for: track, in: containerSize)
+                            .simultaneousGesture(collapseDragGesture)
+
+                        if useScrollableControls {
+                            ScrollView(.vertical, showsIndicators: false) {
+                                controlsStack(for: track, compactSpacing: true)
+                                    .padding(.horizontal, Self.horizontalPadding)
+                                    .padding(.top, 20)
+                                    .padding(.bottom, 20)
                             }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            Spacer(minLength: 16)
 
-                            metadataAndActionsRow(for: track)
-
-                            scrubberSection
-
-                            transportControls
-
-                            footerActionsSection
+                            controlsStack(for: track, compactSpacing: false)
+                                .padding(.horizontal, Self.horizontalPadding)
+                                .padding(.bottom, 12)
                         }
-                        .padding(.horizontal, AppMetrics.screenHorizontalPadding)
-                        .padding(.top, 20)
-                        .padding(.bottom, 24)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: containerSize.width, height: containerSize.height, alignment: .top)
+                    .offset(y: reduceMotion ? 0 : dragOffsetY)
                 }
-                .offset(y: reduceMotion ? 0 : dragOffsetY)
             }
         }
         .environment(\.colorScheme, .dark)
@@ -164,9 +178,9 @@ struct FullScreenPlayerView: View {
 
     private var effectiveScrimOpacity: Double {
         if reduceTransparency || colorSchemeContrast == .increased {
-            return max(0.78, palette.recommendedScrimOpacity)
+            return max(0.84, palette.recommendedScrimOpacity)
         }
-        return palette.recommendedScrimOpacity
+        return max(Self.charcoalScrimFloor, palette.recommendedScrimOpacity)
     }
 
     private var scrimBaseColor: Color {
@@ -202,37 +216,25 @@ struct FullScreenPlayerView: View {
         .ignoresSafeArea()
     }
 
-    // MARK: - Top Bar
+    // MARK: - Top Grabber
 
-    private var headerBar: some View {
+    private var headerGrabberBar: some View {
         HStack {
+            Spacer()
+
             Button {
                 onCollapse()
             } label: {
-                Image(systemName: "chevron.down")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(
-                        width: AppMetrics.minTouchTarget,
-                        height: AppMetrics.minTouchTarget
-                    )
-                    .contentShape(Circle())
+                Capsule()
+                    .fill(Color.white.opacity(0.38))
+                    .frame(width: 38, height: 5)
+                    .frame(minWidth: 64, minHeight: AppMetrics.minTouchTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .musivibeGlass(.interactiveClear, in: Circle())
             .accessibilityLabel(LocalizedStringKey("player.collapse"))
 
             Spacer()
-
-            Capsule()
-                .fill(Color.white.opacity(0.35))
-                .frame(width: 36, height: 5)
-                .accessibilityHidden(true)
-
-            Spacer()
-
-            AirPlayRoutePickerView()
-                .musivibeGlass(.interactiveClear, in: Circle())
         }
         .contentShape(Rectangle())
     }
@@ -240,42 +242,63 @@ struct FullScreenPlayerView: View {
     // MARK: - Media Stage
 
     @ViewBuilder
-    private func mediaStage(for track: Track) -> some View {
-        switch track.source {
-        case .youTube where coordinator.isVideoVisible && !coordinator.isPictureInPictureActive:
+    private func mediaStage(for track: Track, in containerSize: CGSize) -> some View {
+        if isShowingExpandedYouTubeVideo {
             // Transparent reserved slot matching `PersistentVideoLayout.expandedVideoFrame` 1:1.
             // Zero UI controls or overlays are ever placed over the hosted YouTube WKWebView.
             Color.clear
                 .frame(width: videoSlotSize.width, height: videoSlotSize.height)
+                .frame(maxWidth: .infinity)
+        } else {
+            let side = resolvedArtworkSide(in: containerSize)
+            let isRestingPaused = !coordinator.isPlaying && !coordinator.isLoading
 
-        case .youTube where coordinator.isPictureInPictureActive:
-            let labelAllowance: CGFloat = dynamicTypeSize.isAccessibilitySize ? 96 : 40
-            let artworkSide = min(videoSlotSize.width, max(64, videoSlotSize.height - labelAllowance))
-            VStack(spacing: 10) {
-                ArtworkImageView(
-                    url: track.artworkURL,
-                    size: artworkSide,
-                    cornerRadius: AppMetrics.cardCornerRadius
-                )
-
-                Label(
-                    LocalizedStringKey("player.pip.active_banner"),
-                    systemImage: "pip.enter"
-                )
-                .font(AppTypography.metadataMonospaced)
-                .foregroundStyle(Self.secondaryLabelColor)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, AppMetrics.screenHorizontalPadding)
-            }
-
-        case .youTube, .directAudio:
             ArtworkImageView(
                 url: track.artworkURL,
-                size: min(videoSlotSize.width, videoSlotSize.height),
-                cornerRadius: AppMetrics.cardCornerRadius
+                size: side,
+                cornerRadius: 12
             )
-            .shadow(color: Color.black.opacity(0.35), radius: 18, x: 0, y: 10)
+            .shadow(color: Color.black.opacity(0.45), radius: 24, x: 0, y: 12)
+            .scaleEffect(reduceMotion || !isRestingPaused ? 1.0 : 0.90)
+            .animation(
+                AppMotion.standardSpring(reduceMotion: reduceMotion),
+                value: isRestingPaused
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: side)
+            .padding(.top, containerSize.height >= 700 ? 12 : 4)
+        }
+    }
+
+    private func resolvedArtworkSide(in containerSize: CGSize) -> CGFloat {
+        let safeWidth = containerSize.width.isFinite && containerSize.width > 0 ? containerSize.width : 375
+        let safeHeight = containerSize.height.isFinite && containerSize.height > 0 ? containerSize.height : 667
+        let horizontalMargin: CGFloat = dynamicTypeSize.isAccessibilitySize ? 40 : 52
+        let widthBound = max(160, safeWidth - (horizontalMargin * 2))
+        let heightFraction: CGFloat = dynamicTypeSize.isAccessibilitySize ? 0.28 : 0.35
+        let heightBound = max(160, safeHeight * heightFraction)
+        return min(widthBound, heightBound)
+    }
+
+    // MARK: - Controls Stack
+
+    private func controlsStack(for track: Track, compactSpacing: Bool) -> some View {
+        VStack(spacing: compactSpacing ? 20 : 26) {
+            if let notice = coordinator.inlineNotice {
+                inlineNoticeBanner(notice)
+            }
+
+            VStack(spacing: 18) {
+                metadataAndActionsRow(for: track)
+                scrubberSection(for: track)
+            }
+
+            transportControls
+
+            VStack(spacing: compactSpacing ? 14 : 18) {
+                SystemVolumeSliderView()
+                bottomUtilityBar(for: track)
+            }
         }
     }
 
@@ -352,7 +375,7 @@ struct FullScreenPlayerView: View {
         }
     }
 
-    // MARK: - Metadata & Actions
+    // MARK: - Metadata & Overflow Options
 
     @ViewBuilder
     private func metadataAndActionsRow(for track: Track) -> some View {
@@ -361,65 +384,55 @@ struct FullScreenPlayerView: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 10) {
                 trackMetadata(for: track)
-
-                HStack(spacing: 12) {
-                    favoriteButton(for: track, isFavorite: isFavorite)
-                    overflowMenu(for: track)
-                }
+                overflowMenu(for: track, isFavorite: isFavorite)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
                 trackMetadata(for: track)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: 4) {
-                    favoriteButton(for: track, isFavorite: isFavorite)
-                    overflowMenu(for: track)
-                }
+                overflowMenu(for: track, isFavorite: isFavorite)
             }
         }
     }
 
     private func trackMetadata(for track: Track) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(track.title)
-                .font(AppTypography.playerTitle)
+                .font(AppTypography.playerTitle.weight(.bold))
                 .foregroundStyle(.white)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(track.artistName)
-                .font(AppTypography.rowSubtitle)
+                .font(AppTypography.rowBody)
                 .foregroundStyle(Self.secondaryLabelColor)
-                .lineLimit(2)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func favoriteButton(for track: Track, isFavorite: Bool) -> some View {
-        Button {
-            libraryViewModel.toggleFavorite(track)
-        } label: {
-            Image(systemName: isFavorite ? "heart.fill" : "heart")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(isFavorite ? AppColors.brandAccent : .white)
-                .frame(
-                    minWidth: AppMetrics.minTouchTarget,
-                    minHeight: AppMetrics.minTouchTarget
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(
-            LocalizedStringKey(isFavorite ? "action.unfavorite" : "action.favorite")
-        )
-    }
-
-    private func overflowMenu(for track: Track) -> some View {
+    private func overflowMenu(for track: Track, isFavorite: Bool) -> some View {
         Menu {
+            Button {
+                libraryViewModel.toggleFavorite(track)
+            } label: {
+                if isFavorite {
+                    Label(
+                        LocalizedStringKey("action.unfavorite"),
+                        systemImage: "heart.slash"
+                    )
+                } else {
+                    Label(
+                        LocalizedStringKey("action.favorite"),
+                        systemImage: "heart"
+                    )
+                }
+            }
+
             Button {
                 activeSheet = .addToPlaylist(track)
             } label: {
@@ -429,15 +442,62 @@ struct FullScreenPlayerView: View {
                 )
             }
 
-            if case .youTube(let videoID) = track.source,
-               let watchURL = YouTubeVideoIDValidator.watchURL(for: videoID) {
+            Divider()
+
+            Button {
+                coordinator.toggleShuffle()
+            } label: {
+                Label(
+                    LocalizedStringKey("player.shuffle"),
+                    systemImage: coordinator.isShuffled ? "checkmark" : "shuffle"
+                )
+            }
+
+            Button {
+                coordinator.cycleRepeatMode()
+            } label: {
+                Label(
+                    repeatAccessibilityKey,
+                    systemImage: repeatSymbolName
+                )
+            }
+
+            if case .youTube(let videoID) = track.source {
+                Divider()
+
                 Button {
-                    openURL(watchURL)
+                    withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
+                        coordinator.toggleVideoVisibility()
+                    }
                 } label: {
                     Label(
-                        LocalizedStringKey("action.open_on_youtube"),
-                        systemImage: "arrow.up.right.square"
+                        LocalizedStringKey(
+                            coordinator.isVideoVisible ? "player.video.hide" : "player.video.show"
+                        ),
+                        systemImage: coordinator.isVideoVisible ? "photo.fill" : "play.rectangle.fill"
                     )
+                }
+
+                Button {
+                    withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
+                        coordinator.toggleFloatingVideo()
+                    }
+                } label: {
+                    Label(
+                        LocalizedStringKey("player.video.mini_window"),
+                        systemImage: coordinator.isFloatingVideoEnabled ? "pip.fill" : "pip"
+                    )
+                }
+
+                if let watchURL = YouTubeVideoIDValidator.watchURL(for: videoID) {
+                    Button {
+                        openURL(watchURL)
+                    } label: {
+                        Label(
+                            LocalizedStringKey("action.open_on_youtube"),
+                            systemImage: "arrow.up.right.square"
+                        )
+                    }
                 }
             }
         } label: {
@@ -448,116 +508,136 @@ struct FullScreenPlayerView: View {
                     minWidth: AppMetrics.minTouchTarget,
                     minHeight: AppMetrics.minTouchTarget
                 )
-                .contentShape(Rectangle())
+                .contentShape(Circle())
         }
         .accessibilityLabel(LocalizedStringKey("action.more"))
     }
 
-    // MARK: - Scrubber
+    // MARK: - Slim Scrubber & Timestamps
 
-    private var scrubberSection: some View {
+    private func scrubberSection(for track: Track) -> some View {
         let rawDuration = coordinator.duration ?? 0
         let effectiveDuration = (rawDuration.isFinite && rawDuration > 0) ? rawDuration : 0
-        let sliderUpperBound = effectiveDuration > 0 ? effectiveDuration : 1
         let displayedTime = isScrubbing ? scrubbingTime : coordinator.currentTime
-        let safeSliderValue = min(
+        let safeCurrent = min(
             max(displayedTime.isFinite ? displayedTime : 0, 0),
-            sliderUpperBound
+            effectiveDuration > 0 ? effectiveDuration : 0
         )
+        let progress = effectiveDuration > 0 ? (safeCurrent / effectiveDuration) : 0
+        let badge = activeStatusBadge(for: track)
 
         return VStack(spacing: 6) {
-            Slider(
-                value: Binding(
-                    get: { safeSliderValue },
-                    set: { newValue in
-                        scrubbingTime = newValue
-                        if !isScrubbing {
-                            coordinator.seek(to: newValue)
-                        }
-                    }
-                ),
-                in: 0...sliderUpperBound,
-                label: {
-                    Text(LocalizedStringKey("player.scrubber.label"))
-                },
-                onEditingChanged: { editing in
-                    if editing {
-                        scrubbingTime = coordinator.currentTime
+            SlimScrubberBar(
+                progress: progress,
+                isEnabled: effectiveDuration > 0,
+                isDragging: isScrubbing,
+                reduceMotion: reduceMotion,
+                elapsedText: PlayerTimeFormatter.formatElapsed(displayedTime),
+                onScrubChanged: { fraction in
+                    guard effectiveDuration > 0 else { return }
+                    if !isScrubbing {
                         isScrubbing = true
                         scrubFeedbackTrigger.toggle()
-                    } else if isScrubbing {
-                        isScrubbing = false
-                        coordinator.seek(to: scrubbingTime)
-                        scrubFeedbackTrigger.toggle()
                     }
+                    scrubbingTime = fraction * effectiveDuration
+                },
+                onScrubEnded: { fraction in
+                    guard effectiveDuration > 0 else { return }
+                    let target = fraction * effectiveDuration
+                    scrubbingTime = target
+                    isScrubbing = false
+                    coordinator.seek(to: target)
+                    scrubFeedbackTrigger.toggle()
+                },
+                onAccessibilityAdjust: { deltaSeconds in
+                    guard effectiveDuration > 0 else { return }
+                    let target = min(max(coordinator.currentTime + deltaSeconds, 0), effectiveDuration)
+                    coordinator.seek(to: target)
                 }
             )
-            .disabled(effectiveDuration <= 0)
-            .tint(.white)
             .sensoryFeedback(.selection, trigger: scrubFeedbackTrigger)
 
-            HStack {
-                Text(PlayerTimeFormatter.formatElapsed(displayedTime))
-                Spacer()
-                Text(
-                    PlayerTimeFormatter.formatRemaining(
-                        currentTime: displayedTime,
-                        duration: coordinator.duration
-                    )
-                )
-            }
-            .font(AppTypography.metadataMonospaced)
-            .foregroundStyle(Self.secondaryLabelColor)
-        }
-    }
-
-    // MARK: - Transport Controls
-
-    private var transportControls: some View {
-        GlassEffectContainer(spacing: 12) {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: 12) {
-                    HStack(spacing: 16) {
-                        previousButton
-                        playPauseButton
-                        nextButton
+                VStack(spacing: 6) {
+                    HStack {
+                        Text(PlayerTimeFormatter.formatElapsed(displayedTime))
+                        Spacer()
+                        Text(
+                            PlayerTimeFormatter.formatRemaining(
+                                currentTime: displayedTime,
+                                duration: coordinator.duration
+                            )
+                        )
                     }
+                    .font(AppTypography.metadataMonospaced)
+                    .foregroundStyle(Self.secondaryLabelColor)
 
-                    HStack(spacing: 20) {
-                        shuffleButton
-                        repeatButton
+                    if let badge {
+                        statusPillView(badge)
                     }
                 }
             } else {
-                HStack(spacing: 12) {
-                    shuffleButton
-                    previousButton
-                    playPauseButton
-                    nextButton
-                    repeatButton
+                HStack(alignment: .center, spacing: 8) {
+                    Text(PlayerTimeFormatter.formatElapsed(displayedTime))
+                        .font(AppTypography.metadataMonospaced)
+                        .foregroundStyle(Self.secondaryLabelColor)
+
+                    Spacer(minLength: 4)
+
+                    if let badge {
+                        statusPillView(badge)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Text(
+                        PlayerTimeFormatter.formatRemaining(
+                            currentTime: displayedTime,
+                            duration: coordinator.duration
+                        )
+                    )
+                    .font(AppTypography.metadataMonospaced)
+                    .foregroundStyle(Self.secondaryLabelColor)
                 }
             }
         }
-        .frame(maxWidth: .infinity)
     }
 
-    private var shuffleButton: some View {
-        Button {
-            coordinator.toggleShuffle()
-        } label: {
-            Image(systemName: "shuffle")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(coordinator.isShuffled ? AppColors.brandAccent : .white)
-                .frame(
-                    width: AppMetrics.minTouchTarget,
-                    height: AppMetrics.minTouchTarget
-                )
-                .contentShape(Circle())
+    private func activeStatusBadge(for track: Track) -> StatusBadge? {
+        if coordinator.isPictureInPictureActive {
+            return StatusBadge(symbolName: "pip.enter", titleKey: "player.pip.active_banner")
         }
-        .buttonStyle(.plain)
-        .musivibeGlass(.interactiveClear, in: Circle())
-        .accessibilityLabel(LocalizedStringKey("player.shuffle"))
-        .accessibilityAddTraits(coordinator.isShuffled ? .isSelected : [])
+        if case .directAudio = track.source {
+            return StatusBadge(symbolName: "waveform", titleKey: "player.badge.local_audio")
+        }
+        if coordinator.isYouTubeSourceActive && coordinator.isVideoVisible {
+            return StatusBadge(symbolName: "play.rectangle.fill", titleKey: "player.badge.video")
+        }
+        return nil
+    }
+
+    private func statusPillView(_ badge: StatusBadge) -> some View {
+        Label(LocalizedStringKey(badge.titleKey), systemImage: badge.symbolName)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(Color.white.opacity(0.8))
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+                Color.white.opacity(0.12),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+    }
+
+    // MARK: - Transport Controls (3 Iconic Center Buttons)
+
+    private var transportControls: some View {
+        HStack(spacing: dynamicTypeSize.isAccessibilitySize ? 20 : 44) {
+            previousButton
+            playPauseButton
+            nextButton
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var previousButton: some View {
@@ -565,16 +645,15 @@ struct FullScreenPlayerView: View {
             coordinator.skipToPrevious()
         } label: {
             Image(systemName: "backward.fill")
-                .font(.title3.weight(.semibold))
+                .font(.title.weight(.semibold))
                 .foregroundStyle(
                     coordinator.hasActiveSession ? .white : Self.secondaryLabelColor
                 )
-                .frame(width: 48, height: 48)
+                .frame(width: 56, height: 56)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(!coordinator.hasActiveSession)
-        .musivibeGlass(.interactiveClear, in: Circle())
         .accessibilityLabel(LocalizedStringKey("player.previous"))
     }
 
@@ -585,19 +664,19 @@ struct FullScreenPlayerView: View {
             Group {
                 if coordinator.isLoading {
                     ProgressView()
+                        .controlSize(.large)
                         .tint(.white)
                         .accessibilityHidden(true)
                 } else {
                     Image(systemName: coordinator.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title2.weight(.semibold))
+                        .font(.system(size: 40, weight: .semibold))
                         .foregroundStyle(.white)
                 }
             }
-            .frame(width: 64, height: 64)
+            .frame(width: 68, height: 68)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .musivibeGlass(.interactiveClear, in: Circle())
         .accessibilityLabel(playPauseAccessibilityKey)
     }
 
@@ -606,137 +685,96 @@ struct FullScreenPlayerView: View {
             coordinator.skipToNext()
         } label: {
             Image(systemName: "forward.fill")
-                .font(.title3.weight(.semibold))
+                .font(.title.weight(.semibold))
                 .foregroundStyle(
                     coordinator.queue.hasNext ? .white : Self.secondaryLabelColor
                 )
-                .frame(width: 48, height: 48)
+                .frame(width: 56, height: 56)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(!coordinator.queue.hasNext)
-        .musivibeGlass(.interactiveClear, in: Circle())
         .accessibilityLabel(LocalizedStringKey("player.next"))
     }
 
-    private var repeatButton: some View {
-        Button {
-            coordinator.cycleRepeatMode()
-        } label: {
-            Image(systemName: repeatSymbolName)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(
-                    coordinator.repeatMode == .off ? .white : AppColors.brandAccent
-                )
-                .frame(
-                    width: AppMetrics.minTouchTarget,
-                    height: AppMetrics.minTouchTarget
-                )
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .musivibeGlass(.interactiveClear, in: Circle())
-        .accessibilityLabel(repeatAccessibilityKey)
-        .accessibilityAddTraits(coordinator.repeatMode == .off ? [] : .isSelected)
-    }
+    // MARK: - Bottom Utility Bar (3 Evenly Spaced Icons)
 
-    // MARK: - Video Mode & Up Next Footer
+    private func bottomUtilityBar(for track: Track) -> some View {
+        let isFavorite = libraryViewModel.favoriteTrackIDs.contains(track.id)
 
-    private var footerActionsSection: some View {
-        GlassEffectContainer(spacing: 12) {
-            VStack(spacing: 12) {
-                if coordinator.isYouTubeSourceActive {
-                    if dynamicTypeSize.isAccessibilitySize {
-                        VStack(spacing: 10) {
-                            videoModeToggleButton
-                            floatingVideoToggleButton
-                        }
-                    } else {
-                        HStack(spacing: 10) {
-                            videoModeToggleButton
-                            floatingVideoToggleButton
-                        }
+        return HStack {
+            Spacer()
+
+            if coordinator.isYouTubeSourceActive {
+                Button {
+                    withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
+                        coordinator.toggleVideoVisibility()
                     }
+                } label: {
+                    Image(systemName: coordinator.isVideoVisible ? "play.rectangle.fill" : "play.rectangle")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(
+                            coordinator.isVideoVisible ? AppColors.brandAccent : Color.white.opacity(0.75)
+                        )
+                        .frame(
+                            width: AppMetrics.minTouchTarget,
+                            height: AppMetrics.minTouchTarget
+                        )
+                        .contentShape(Circle())
                 }
-
-                upNextFooterButton
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    LocalizedStringKey(
+                        coordinator.isVideoVisible ? "player.video.hide" : "player.video.show"
+                    )
+                )
+                .accessibilityAddTraits(coordinator.isVideoVisible ? .isSelected : [])
+            } else {
+                Button {
+                    libraryViewModel.toggleFavorite(track)
+                } label: {
+                    Image(systemName: isFavorite ? "heart.fill" : "heart")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(
+                            isFavorite ? AppColors.brandAccent : Color.white.opacity(0.75)
+                        )
+                        .frame(
+                            width: AppMetrics.minTouchTarget,
+                            height: AppMetrics.minTouchTarget
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    LocalizedStringKey(isFavorite ? "action.unfavorite" : "action.favorite")
+                )
             }
-        }
-    }
 
-    private var videoModeToggleButton: some View {
-        Button {
-            withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
-                coordinator.toggleVideoVisibility()
+            Spacer()
+
+            AirPlayRoutePickerView(
+                tintColor: UIColor.white.withAlphaComponent(0.75)
+            )
+
+            Spacer()
+
+            Button {
+                activeSheet = .upNext
+            } label: {
+                Image(systemName: "list.bullet")
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(Color.white.opacity(0.75))
+                    .frame(
+                        width: AppMetrics.minTouchTarget,
+                        height: AppMetrics.minTouchTarget
+                    )
+                    .contentShape(Circle())
             }
-        } label: {
-            Label(
-                LocalizedStringKey(
-                    coordinator.isVideoVisible ? "player.video.hide" : "player.video.show"
-                ),
-                systemImage: coordinator.isVideoVisible ? "photo.fill" : "play.rectangle.fill"
-            )
-            .font(AppTypography.rowSubtitle.weight(.semibold))
-            .foregroundStyle(coordinator.isVideoVisible ? AppColors.brandAccent : .white)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .frame(
-                minWidth: AppMetrics.minTouchTarget,
-                minHeight: AppMetrics.minTouchTarget
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .musivibeGlass(.interactiveClear, in: Capsule())
-        .accessibilityAddTraits(coordinator.isVideoVisible ? .isSelected : [])
-    }
+            .buttonStyle(.plain)
+            .accessibilityLabel(LocalizedStringKey("player.up_next.title"))
 
-    private var floatingVideoToggleButton: some View {
-        Button {
-            withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
-                coordinator.toggleFloatingVideo()
-            }
-        } label: {
-            Label(
-                LocalizedStringKey("player.video.mini_window"),
-                systemImage: coordinator.isFloatingVideoEnabled ? "pip.fill" : "pip"
-            )
-            .font(AppTypography.rowSubtitle.weight(.semibold))
-            .foregroundStyle(coordinator.isFloatingVideoEnabled ? AppColors.brandAccent : .white)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .frame(
-                minWidth: AppMetrics.minTouchTarget,
-                minHeight: AppMetrics.minTouchTarget
-            )
-            .contentShape(Capsule())
+            Spacer()
         }
-        .buttonStyle(.plain)
-        .musivibeGlass(.interactiveClear, in: Capsule())
-        .accessibilityAddTraits(coordinator.isFloatingVideoEnabled ? .isSelected : [])
-    }
-
-    private var upNextFooterButton: some View {
-        Button {
-            activeSheet = .upNext
-        } label: {
-            Label(
-                LocalizedStringKey("player.up_next.title"),
-                systemImage: "list.bullet"
-            )
-            .font(AppTypography.rowSubtitle.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 20)
-            .frame(
-                minWidth: AppMetrics.minTouchTarget,
-                minHeight: AppMetrics.minTouchTarget
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .musivibeGlass(.interactiveClear, in: Capsule())
     }
 
     // MARK: - Helpers & Gesture
@@ -798,5 +836,69 @@ struct FullScreenPlayerView: View {
                     }
                 }
             }
+    }
+}
+
+/// Slim, Apple Music-inspired interactive progress track with full 44 pt vertical hit area and VoiceOver adjustability.
+private struct SlimScrubberBar: View {
+    let progress: Double
+    let isEnabled: Bool
+    let isDragging: Bool
+    let reduceMotion: Bool
+    let elapsedText: String
+    let onScrubChanged: @MainActor (Double) -> Void
+    let onScrubEnded: @MainActor (Double) -> Void
+    let onAccessibilityAdjust: @MainActor (TimeInterval) -> Void
+
+    var body: some View {
+        let clampedProgress = min(max(progress.isFinite ? progress : 0, 0), 1)
+        let trackHeight: CGFloat = (isDragging && !reduceMotion) ? 10 : 7
+
+        GeometryReader { proxy in
+            let width = max(proxy.size.width, 1)
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.22))
+                    .frame(height: trackHeight)
+
+                Capsule()
+                    .fill(Color.white.opacity(isEnabled ? 0.92 : 0.35))
+                    .frame(width: max(trackHeight, width * clampedProgress), height: trackHeight)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .contentShape(Rectangle())
+            .animation(
+                AppMotion.standardSpring(reduceMotion: reduceMotion),
+                value: isDragging
+            )
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard isEnabled else { return }
+                        let fraction = min(max(value.location.x / width, 0), 1)
+                        onScrubChanged(fraction)
+                    }
+                    .onEnded { value in
+                        guard isEnabled else { return }
+                        let fraction = min(max(value.location.x / width, 0), 1)
+                        onScrubEnded(fraction)
+                    }
+            )
+        }
+        .frame(height: AppMetrics.minTouchTarget)
+        .accessibilityElement()
+        .accessibilityLabel(LocalizedStringKey("player.scrubber.label"))
+        .accessibilityValue(elapsedText)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment:
+                onAccessibilityAdjust(10)
+            case .decrement:
+                onAccessibilityAdjust(-10)
+            @unknown default:
+                break
+            }
+        }
     }
 }
