@@ -95,15 +95,41 @@ struct MusicSearchViewModelTests {
         }
     }
 
+    private actor MockAudiusCatalogService: AudiusCatalogService {
+        private(set) var searchCalls: [String] = []
+        private var responses: [String: Result<[Track], NetworkError>] = [:]
+
+        func setResponse(_ response: Result<[Track], NetworkError>, forQuery query: String) {
+            responses[query] = response
+        }
+
+        func fetchTrendingTracks(genre: String?) async throws(NetworkError) -> [Track] {
+            []
+        }
+
+        func searchTracks(query: String) async throws(NetworkError) -> [Track] {
+            searchCalls.append(query)
+            let result = responses[query] ?? .success([])
+            switch result {
+            case .success(let tracks):
+                return tracks
+            case .failure(let error):
+                throw error
+            }
+        }
+    }
+
     private struct Harness {
         let container: ModelContainer
         let clock: TestClock
         let repository: SwiftDataLibraryRepository
         let catalog: MockCatalogService
+        let audius: MockAudiusCatalogService?
         let viewModel: MusicSearchViewModel
     }
 
     private func makeHarness(
+        audiusService: MockAudiusCatalogService? = nil,
         debounceDuration: Duration = .zero
     ) throws -> Harness {
         let container = try ModelContainerFactory.makeInMemory()
@@ -116,6 +142,7 @@ struct MusicSearchViewModelTests {
         let viewModel = MusicSearchViewModel(
             catalogService: catalog,
             libraryRepository: repository,
+            audiusService: audiusService,
             debounceDuration: debounceDuration
         )
         return Harness(
@@ -123,7 +150,19 @@ struct MusicSearchViewModelTests {
             clock: clock,
             repository: repository,
             catalog: catalog,
+            audius: audiusService,
             viewModel: viewModel
+        )
+    }
+
+    private func makeAudiusTrack(id: String, title: String? = nil) throws -> Track {
+        let streamURL = try #require(URL(string: "https://api.audius.co/v1/tracks/\(id)/stream"))
+        return Track(
+            id: "audius:\(id)",
+            title: title ?? "Audius Track \(id)",
+            artistName: "Audius Artist \(id)",
+            durationSeconds: 215,
+            source: .directAudio(url: streamURL)
         )
     }
 
@@ -885,5 +924,120 @@ struct MusicSearchViewModelTests {
         #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
         #expect(harness.viewModel.displayedTracks == [cachedTrack])
         #expect(await harness.catalog.searchCalls.count == 3)
+    }
+
+    // MARK: - 15. Audius Background Audio Provider: Search, Caching, Switching & Retry
+
+    @Test func audiusSearchUsesZeroYouTubeCallsCachesPerQuerySwitchesProvidersAndRetriesErrors() async throws {
+        // Provider enum invariants
+        #expect(MusicSearchProvider.allCases == [.youTube, .audius])
+        #expect(MusicSearchProvider.youTube.id == "youTube")
+        #expect(MusicSearchProvider.audius.id == "audius")
+        #expect(MusicSearchProvider.youTube.localizedTitleKey == "search.provider.youtube")
+        #expect(MusicSearchProvider.audius.localizedTitleKey == "search.provider.audius")
+
+        // Without audiusService, supportsAudiusSearch is false.
+        let defaultHarness = try makeHarness()
+        #expect(defaultHarness.viewModel.supportsAudiusSearch == false)
+
+        // With audiusService injected:
+        let audius = MockAudiusCatalogService()
+        let harness = try makeHarness(audiusService: audius)
+        #expect(harness.viewModel.supportsAudiusSearch == true)
+        #expect(harness.viewModel.selectedProvider == .youTube)
+
+        let audiusTrack1 = try makeAudiusTrack(id: "a1", title: "Sunset Synth")
+        let audiusTrack2 = try makeAudiusTrack(id: "a2", title: "Night Cruise")
+        let ytTrack = makeTrack(id: "yt-1", title: "YouTube Synth")
+        let ytArtist = makeArtist(id: "yt-a1", name: "Synth Artist")
+
+        await audius.setResponse(.success([audiusTrack1, audiusTrack2]), forQuery: "Synthwave")
+        await harness.catalog.setResponse(
+            .success(YouTubeSearchPage(tracks: [ytTrack], artists: [ytArtist], nextPageToken: "next-yt")),
+            forQuery: "Synthwave",
+            scope: .all
+        )
+
+        // Search on Audius -> 0 YouTube calls!
+        harness.viewModel.selectedProvider = .audius
+        harness.viewModel.queryText = "Synthwave"
+        harness.viewModel.submitSearch()
+
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(await harness.catalog.searchCalls.isEmpty)
+        #expect(await audius.searchCalls == ["Synthwave"])
+        #expect(harness.viewModel.displayedTracks == [audiusTrack1, audiusTrack2])
+        #expect(harness.viewModel.displayedArtists.isEmpty)
+        #expect(harness.viewModel.displayedPlaylists.isEmpty)
+        #expect(harness.viewModel.topResult == .track(audiusTrack1))
+        #expect(harness.viewModel.canLoadMore == false)
+        #expect(harness.viewModel.canRunTargetedScopeSearch == false)
+
+        // Re-submitting same query (different case) uses audiusTracksByQuery cache -> 0 extra Audius calls.
+        harness.viewModel.queryText = "synthwave"
+        harness.viewModel.submitSearch()
+        #expect(harness.viewModel.phase == .loaded)
+        #expect(await audius.searchCalls == ["Synthwave"])
+        #expect(await harness.catalog.searchCalls.isEmpty)
+
+        // Switching to `.youTube` fetches YouTube once for the same submitted query.
+        harness.viewModel.selectedProvider = .youTube
+        #expect(await waitUntil {
+            harness.viewModel.phase == .loaded && harness.viewModel.displayedTracks == [ytTrack]
+        } == true)
+        #expect(await harness.catalog.searchCalls.count == 1)
+        #expect(harness.viewModel.displayedArtists == [ytArtist])
+        #expect(harness.viewModel.topResult == .artist(ytArtist))
+        #expect(harness.viewModel.canLoadMore == true)
+
+        // Switching back to `.audius` restores cached Audius tracks with 0 extra network calls!
+        harness.viewModel.selectedProvider = .audius
+        #expect(harness.viewModel.phase == .loaded)
+        #expect(harness.viewModel.displayedTracks == [audiusTrack1, audiusTrack2])
+        #expect(await audius.searchCalls == ["Synthwave"])
+        #expect(await harness.catalog.searchCalls.count == 1)
+
+        // Switching back to `.youTube` restores cached YouTube page with 0 extra network calls!
+        harness.viewModel.selectedProvider = .youTube
+        #expect(harness.viewModel.phase == .loaded)
+        #expect(harness.viewModel.displayedTracks == [ytTrack])
+        #expect(await harness.catalog.searchCalls.count == 1)
+
+        // Audius error & retry recovery
+        harness.viewModel.selectedProvider = .audius
+        await audius.setResponse(.failure(.offline), forQuery: "LoFi")
+        harness.viewModel.queryText = "LoFi"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil {
+            harness.viewModel.phase == .failed(
+                ErrorPresentation(
+                    titleKey: "error.offline.title",
+                    messageKey: "error.offline.message",
+                    isRetryable: true
+                )
+            )
+        } == true)
+
+        let lofiTrack = try makeAudiusTrack(id: "lofi1", title: "Rainy Study")
+        await audius.setResponse(.success([lofiTrack]), forQuery: "LoFi")
+        harness.viewModel.retry()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(harness.viewModel.displayedTracks == [lofiTrack])
+        #expect(await audius.searchCalls == ["Synthwave", "LoFi", "LoFi"])
+
+        // Clearing queryText resets both YouTube and Audius caches cleanly.
+        harness.viewModel.queryText = ""
+        harness.viewModel.onQueryTextChanged()
+        #expect(harness.viewModel.phase == .idle)
+        #expect(harness.viewModel.submittedQuery == nil)
+        #expect(harness.viewModel.displayedTracks.isEmpty)
+
+        // Submitting "Synthwave" again on Audius now performs a fresh fetch because cache was cleared.
+        harness.viewModel.queryText = "Synthwave"
+        harness.viewModel.submitSearch()
+        #expect(await waitUntil { harness.viewModel.phase == .loaded } == true)
+        #expect(await audius.searchCalls == ["Synthwave", "LoFi", "LoFi", "Synthwave"])
+
+        harness.viewModel.tearDown()
     }
 }

@@ -213,6 +213,136 @@ struct DiscoverViewsTests {
         #expect(container.isAPIKeyConfigured == false)
         _ = RootTabView(container: container)
     }
+
+    @Test func discoverViewConstructsCleanlyWithAudiusBackgroundAudioEnabledAcrossStates() async throws {
+        let modelContainer = try ModelContainerFactory.makeInMemory()
+        let repository = SwiftDataLibraryRepository(modelContext: modelContainer.mainContext)
+        let catalog = StubDiscoverViewsCatalogService()
+        let audius = StubDiscoverViewsAudiusService()
+        let discoverViewModel = DiscoverViewModel(
+            catalogService: catalog,
+            audiusService: audius,
+            regionCode: "FR"
+        )
+        defer { discoverViewModel.tearDown() }
+
+        let coordinator = PlayerCoordinator(
+            youTubeEngine: StubDiscoverViewsEngine(),
+            directAudioEngine: StubDiscoverViewsEngine(),
+            audioSessionManager: StubDiscoverViewsSession(),
+            nowPlayingController: StubDiscoverViewsNowPlaying(),
+            libraryRepository: repository
+        )
+        defer { coordinator.tearDown() }
+
+        let authorizer = SecretsConfigAuthorizer(
+            infoDictionary: ["YOUTUBE_API_KEY": "TEST_YOUTUBE_API_KEY_VALUE"],
+            bundleIdentifier: "com.musivibe.ios"
+        )
+        let container = AppContainer(
+            authorizer: authorizer,
+            catalogService: catalog,
+            audiusService: audius,
+            modelContainer: modelContainer,
+            libraryRepository: repository,
+            discoverViewModel: discoverViewModel,
+            playerCoordinator: coordinator
+        )
+
+        #expect(discoverViewModel.supportsBackgroundAudio == true)
+        #expect(discoverViewModel.backgroundAudioPhase == .idle)
+
+        // Idle / loading state
+        _ = DiscoverView(
+            viewModel: discoverViewModel,
+            libraryViewModel: container.libraryViewModel,
+            playerCoordinator: container.playerCoordinator,
+            catalogService: container.catalogService,
+            onOpenSearch: {}
+        )
+
+        // Loaded state with 12 Audius tracks (verifies prefix(10) card + dividers)
+        let audiusTracks: [Track] = try (1...12).map { index in
+            let url = try #require(URL(string: "https://api.audius.co/v1/tracks/aud\(index)/stream"))
+            return Track(
+                id: "audius:aud\(index)",
+                title: "Background Track \(index)",
+                artistName: "Audius Artist \(index)",
+                durationSeconds: TimeInterval(160 + index * 5),
+                source: .directAudio(url: url)
+            )
+        }
+        await audius.setNextTrendingResult(.success(audiusTracks))
+        await discoverViewModel.refresh()
+
+        #expect(discoverViewModel.backgroundAudioPhase == .loaded)
+        #expect(discoverViewModel.backgroundAudioTracks.count == 12)
+
+        _ = DiscoverView(
+            viewModel: discoverViewModel,
+            libraryViewModel: container.libraryViewModel,
+            playerCoordinator: container.playerCoordinator,
+            catalogService: container.catalogService,
+            onOpenSearch: {}
+        )
+
+        // Failed state on fresh ViewModel (retryable & non-retryable)
+        let failingVM = DiscoverViewModel(
+            catalogService: catalog,
+            audiusService: audius,
+            regionCode: "FR"
+        )
+        defer { failingVM.tearDown() }
+
+        await audius.setNextTrendingResult(.failure(.offline))
+        await failingVM.refresh()
+        #expect(
+            failingVM.backgroundAudioPhase
+                == .failed(NetworkErrorMessageResolver.resolve(.offline))
+        )
+        _ = DiscoverView(
+            viewModel: failingVM,
+            libraryViewModel: container.libraryViewModel,
+            playerCoordinator: container.playerCoordinator,
+            catalogService: container.catalogService,
+            onOpenSearch: {}
+        )
+
+        await audius.setNextTrendingResult(.failure(.quotaExceeded))
+        await failingVM.refresh()
+        #expect(
+            failingVM.backgroundAudioPhase
+                == .failed(NetworkErrorMessageResolver.resolve(.quotaExceeded))
+        )
+        _ = DiscoverView(
+            viewModel: failingVM,
+            libraryViewModel: container.libraryViewModel,
+            playerCoordinator: container.playerCoordinator,
+            catalogService: container.catalogService,
+            onOpenSearch: {}
+        )
+    }
+}
+
+private actor StubDiscoverViewsAudiusService: AudiusCatalogService {
+    private var nextTrendingResult: Result<[Track], NetworkError> = .success([])
+
+    func setNextTrendingResult(_ result: Result<[Track], NetworkError>) {
+        nextTrendingResult = result
+    }
+
+    func fetchTrendingTracks(genre: String?) async throws(NetworkError) -> [Track] {
+        switch nextTrendingResult {
+        case .success(let tracks):
+            return tracks
+        case .failure(let error):
+            throw error
+        }
+    }
+
+    func searchTracks(query: String) async throws(NetworkError) -> [Track] {
+        []
+    }
 }
 
 private actor StubDiscoverViewsCatalogService: MusicCatalogService {

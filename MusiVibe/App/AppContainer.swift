@@ -8,6 +8,7 @@ final class AppContainer {
     var selectedTab: AppTab = .discover
     let authorizer: any APIRequestAuthorizer
     let catalogService: any MusicCatalogService
+    let audiusService: any AudiusCatalogService
     let modelContainer: ModelContainer
     let libraryRepository: any LibraryRepositoryProtocol
     let libraryViewModel: LibraryViewModel
@@ -23,6 +24,7 @@ final class AppContainer {
     init(
         authorizer: any APIRequestAuthorizer,
         catalogService: (any MusicCatalogService)? = nil,
+        audiusService: (any AudiusCatalogService)? = nil,
         modelContainer: ModelContainer? = nil,
         libraryRepository: (any LibraryRepositoryProtocol)? = nil,
         discoverViewModel: DiscoverViewModel? = nil,
@@ -33,6 +35,7 @@ final class AppContainer {
         let resolvedCatalogService = catalogService ?? YouTubeAPIService(
             httpClient: URLSessionHTTPClient(authorizer: authorizer)
         )
+        let resolvedAudiusService = audiusService ?? AudiusAPIService()
         let resolvedContainer = modelContainer
             ?? (try? ModelContainerFactory.makeInMemory())
             ?? ModelContainerFactory.makeLiveWithFallback()
@@ -40,11 +43,13 @@ final class AppContainer {
             ?? SwiftDataLibraryRepository(modelContext: resolvedContainer.mainContext)
         let resolvedLibraryViewModel = LibraryViewModel(repository: resolvedRepository)
         let resolvedDiscoverViewModel = discoverViewModel ?? DiscoverViewModel(
-            catalogService: resolvedCatalogService
+            catalogService: resolvedCatalogService,
+            audiusService: resolvedAudiusService
         )
         let resolvedMusicSearchViewModel = musicSearchViewModel ?? MusicSearchViewModel(
             catalogService: resolvedCatalogService,
-            libraryRepository: resolvedRepository
+            libraryRepository: resolvedRepository,
+            audiusService: resolvedAudiusService
         )
         let resolvedPlayerCoordinator = playerCoordinator ?? PlayerCoordinator(
             youTubeEngine: YouTubePlayerEngine(),
@@ -59,6 +64,7 @@ final class AppContainer {
 
         self.authorizer = authorizer
         self.catalogService = resolvedCatalogService
+        self.audiusService = resolvedAudiusService
         self.modelContainer = resolvedContainer
         self.libraryRepository = resolvedRepository
         self.libraryViewModel = resolvedLibraryViewModel

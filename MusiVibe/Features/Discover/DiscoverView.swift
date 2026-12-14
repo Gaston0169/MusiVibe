@@ -25,6 +25,10 @@ struct DiscoverView: View {
 
                 trendingSection
 
+                if viewModel.supportsBackgroundAudio {
+                    backgroundAudioSection
+                }
+
                 moodsSection
 
                 if !viewModel.remainingTrendingTracks.isEmpty {
@@ -124,6 +128,104 @@ struct DiscoverView: View {
         }
     }
 
+    private var backgroundAudioSection: some View {
+        VStack(alignment: .leading, spacing: AppMetrics.bezelControlPadding) {
+            VStack(alignment: .leading, spacing: 4) {
+                backgroundAudioHeader
+
+                Text(LocalizedStringKey("discover.background_audio.subtitle"))
+                    .font(AppTypography.rowSubtitle)
+                    .foregroundStyle(AppColors.labelSecondary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            backgroundAudioContent
+        }
+        .padding(.horizontal, AppMetrics.screenHorizontalPadding)
+    }
+
+    @ViewBuilder
+    private var backgroundAudioHeader: some View {
+        if !viewModel.backgroundAudioTracks.isEmpty {
+            SectionHeaderView(
+                LocalizedStringKey("discover.section.background_audio"),
+                actionTitleKey: LocalizedStringKey("discover.action.play_all"),
+                action: {
+                    playerCoordinator.playInOrder(tracks: viewModel.backgroundAudioTracks)
+                }
+            )
+        } else {
+            SectionHeaderView(LocalizedStringKey("discover.section.background_audio"))
+        }
+    }
+
+    @ViewBuilder
+    private var backgroundAudioContent: some View {
+        switch viewModel.backgroundAudioPhase {
+        case .idle, .loading:
+            StateFeedbackView(
+                .loading(messageKey: LocalizedStringKey("discover.background_audio.loading"))
+            )
+            .frame(maxWidth: .infinity)
+
+        case .failed(let presentation):
+            backgroundAudioErrorFeedbackView(for: presentation)
+                .frame(maxWidth: .infinity)
+
+        case .loaded:
+            let allBackgroundTracks = viewModel.backgroundAudioTracks
+            let displayedTracks = Array(allBackgroundTracks.prefix(10))
+
+            if !displayedTracks.isEmpty {
+                let favoriteIDs = libraryViewModel.favoriteTrackIDs
+                let cardShape = RoundedRectangle(
+                    cornerRadius: AppMetrics.cardCornerRadius,
+                    style: .continuous
+                )
+
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(displayedTracks.enumerated()), id: \.offset) { index, track in
+                        let isFavorite = favoriteIDs.contains(track.id)
+
+                        TrackRowView(
+                            track: track,
+                            isFavorite: isFavorite,
+                            onTap: {
+                                playerCoordinator.play(
+                                    tracks: allBackgroundTracks,
+                                    startingAt: index
+                                )
+                            }
+                        ) {
+                            trackMenuContent(track: track, isFavorite: isFavorite)
+                        }
+                        .padding(.horizontal, AppMetrics.bezelControlPadding)
+                        .padding(.vertical, 8)
+
+                        if index < displayedTracks.count - 1 {
+                            Divider()
+                                .padding(
+                                    .leading,
+                                    dynamicTypeSize.isAccessibilitySize
+                                        ? AppMetrics.bezelControlPadding
+                                        : 80
+                                )
+                        }
+                    }
+                }
+                .background(AppColors.backgroundSecondary, in: cardShape)
+                .overlay {
+                    if colorSchemeContrast == .increased {
+                        cardShape
+                            .strokeBorder(AppColors.labelSecondary.opacity(0.45), lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+        }
+    }
+
     private var moodsSection: some View {
         VStack(alignment: .leading, spacing: AppMetrics.bezelControlPadding) {
             SectionHeaderView(LocalizedStringKey("discover.section.moods"))
@@ -201,6 +303,27 @@ struct DiscoverView: View {
                     messageKey: LocalizedStringKey(presentation.messageKey),
                     retryTitleKey: LocalizedStringKey("action.retry"),
                     onRetry: { viewModel.reload() }
+                )
+            )
+        } else {
+            StateFeedbackView(
+                .error(
+                    titleKey: LocalizedStringKey(presentation.titleKey),
+                    messageKey: LocalizedStringKey(presentation.messageKey)
+                )
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func backgroundAudioErrorFeedbackView(for presentation: ErrorPresentation) -> some View {
+        if presentation.isRetryable {
+            StateFeedbackView(
+                .error(
+                    titleKey: LocalizedStringKey(presentation.titleKey),
+                    messageKey: LocalizedStringKey(presentation.messageKey),
+                    retryTitleKey: LocalizedStringKey("action.retry"),
+                    onRetry: { viewModel.reloadBackgroundAudio() }
                 )
             )
         } else {
