@@ -23,12 +23,16 @@ protocol AudioSessionActivating: AnyObject {
 final class SystemAudioSessionAdapter: AudioSessionActivating {
     func configurePlaybackCategory() throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(
-            .playback,
-            mode: .default,
-            policy: .longFormAudio,
-            options: []
-        )
+        do {
+            try session.setCategory(
+                .playback,
+                mode: .default,
+                policy: .longFormAudio,
+                options: []
+            )
+        } catch {
+            try session.setCategory(.playback, mode: .default, options: [])
+        }
     }
 
     func setSessionActive(_ active: Bool, notifyOthers: Bool) throws {

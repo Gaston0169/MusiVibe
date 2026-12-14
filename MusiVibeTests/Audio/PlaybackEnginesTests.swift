@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 import WebKit
@@ -350,6 +351,15 @@ struct PlaybackEnginesTests {
     }
 
     // MARK: - AVPlayerAudioEngine
+
+    @Test func avPlayerAudioEngineConfiguresBackgroundAudioAndAirPlayPolicies() {
+        let player = AVPlayer()
+        _ = AVPlayerAudioEngine(player: player, notificationCenter: NotificationCenter())
+
+        #expect(player.automaticallyWaitsToMinimizeStalling == true)
+        #expect(player.audiovisualBackgroundPlaybackPolicy == .continuesIfPossible)
+        #expect(player.allowsExternalPlayback == true)
+    }
 
     @Test func avPlayerClampedSeekTimeHandlesEdgeCases() {
         #expect(AVPlayerAudioEngine.clampedSeekTime(-10, duration: 120) == 0)

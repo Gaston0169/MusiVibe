@@ -741,16 +741,21 @@ struct PlayerCoordinatorTests {
         let activeStatesBeforeBackground = harness.nowPlaying.activeStates.count
         let snapshotsBeforeBackground = harness.nowPlaying.snapshots.count
 
-        harness.coordinator.handleSceneDidEnterBackground()
+        harness.coordinator.handleSceneWillResignActive()
         #expect(harness.audioSession.activateCalls == activateBeforeBackground + 1)
         #expect(harness.nowPlaying.activeStates.count == activeStatesBeforeBackground + 1)
-        #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .fullControl))
         #expect(harness.nowPlaying.snapshots.count == snapshotsBeforeBackground + 1)
+
+        harness.coordinator.handleSceneDidEnterBackground()
+        #expect(harness.audioSession.activateCalls == activateBeforeBackground + 2)
+        #expect(harness.nowPlaying.activeStates.count == activeStatesBeforeBackground + 2)
+        #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .fullControl))
+        #expect(harness.nowPlaying.snapshots.count == snapshotsBeforeBackground + 2)
         #expect(harness.nowPlaying.latestSnapshot?.title == "Background Song")
 
         harness.coordinator.handleSceneDidBecomeActive()
-        #expect(harness.audioSession.activateCalls == activateBeforeBackground + 2)
-        #expect(harness.nowPlaying.activeStates.count == activeStatesBeforeBackground + 2)
+        #expect(harness.audioSession.activateCalls == activateBeforeBackground + 3)
+        #expect(harness.nowPlaying.activeStates.count == activeStatesBeforeBackground + 3)
 
         // Media services reset while playing re-activates audio session and re-asserts Now Playing.
         let activateBeforeReset = harness.audioSession.activateCalls
@@ -759,6 +764,16 @@ struct PlayerCoordinatorTests {
         await settle { harness.audioSession.activateCalls == activateBeforeReset + 1 }
         #expect(harness.nowPlaying.activeStates.count == activeStatesBeforeReset + 1)
         #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .fullControl))
+
+        // Locking or backgrounding while a track is still buffering (.loading) must also keep audio session active.
+        let bufferingTrack = Self.makeYouTubeTrack(id: "bg-yt-loading", videoID: "loadVid0001")
+        harness.coordinator.play(bufferingTrack)
+        #expect(harness.coordinator.isLoading == true)
+        let activateWhileLoading = harness.audioSession.activateCalls
+        harness.coordinator.handleSceneWillResignActive()
+        harness.coordinator.handleSceneDidEnterBackground()
+        #expect(harness.audioSession.activateCalls == activateWhileLoading + 2)
+        #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .coordinatedWebView))
 
         // Media services reset after stop keeps Now Playing cleared.
         harness.coordinator.stop()

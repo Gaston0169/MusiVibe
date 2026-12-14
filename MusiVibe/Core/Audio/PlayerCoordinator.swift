@@ -315,13 +315,26 @@ final class PlayerCoordinator {
         taskBag.cancelAll()
     }
 
+    /// Re-asserts audio session and Now Playing ownership when the scene resigns active (e.g. Lock button or App Switcher).
+    func handleSceneWillResignActive() {
+        guard hasActiveSession, let activeEngineKind else {
+            return
+        }
+        if isPlaying || isLoading {
+            try? audioSessionManager.activateForPlayback()
+        }
+        nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))
+        syncNowPlayingQueueAvailability()
+        syncNowPlaying()
+    }
+
     /// Re-asserts audio session and MusiVibe Now Playing ownership when moving to background or locking the screen.
     func handleSceneDidEnterBackground() {
         guard hasActiveSession, let activeEngineKind else {
             nowPlayingController.clear()
             return
         }
-        if isPlaying {
+        if isPlaying || isLoading {
             try? audioSessionManager.activateForPlayback()
         }
         nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))
@@ -334,7 +347,7 @@ final class PlayerCoordinator {
         guard hasActiveSession, let activeEngineKind else {
             return
         }
-        if isPlaying {
+        if isPlaying || isLoading {
             try? audioSessionManager.activateForPlayback()
         }
         nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))

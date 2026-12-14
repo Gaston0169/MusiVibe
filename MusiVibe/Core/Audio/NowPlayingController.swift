@@ -82,6 +82,7 @@ final class SystemNowPlayingPlatformAdapter: NowPlayingPlatformAdapter {
         let commandCenter = MPRemoteCommandCenter.shared()
         disableUnusedCommands(on: commandCenter)
         registeredTokens = Self.registerTargets(on: commandCenter, onCommand: onCommand)
+        UIApplication.shared.beginReceivingRemoteControlEvents()
 
         commandCenter.playCommand.isEnabled = true
         commandCenter.pauseCommand.isEnabled = true
@@ -93,6 +94,7 @@ final class SystemNowPlayingPlatformAdapter: NowPlayingPlatformAdapter {
 
     func tearDownRemoteCommands() {
         removeRegisteredTargets()
+        UIApplication.shared.endReceivingRemoteControlEvents()
 
         let commandCenter = MPRemoteCommandCenter.shared()
         commandCenter.playCommand.isEnabled = false

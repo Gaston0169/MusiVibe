@@ -82,7 +82,7 @@ struct RootTabView: View {
             case .active:
                 container.playerCoordinator.handleSceneDidBecomeActive()
             case .inactive:
-                break
+                container.playerCoordinator.handleSceneWillResignActive()
             @unknown default:
                 break
             }

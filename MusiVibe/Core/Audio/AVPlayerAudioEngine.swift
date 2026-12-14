@@ -83,6 +83,8 @@ final class AVPlayerAudioEngine: PlaybackEngine {
         self.player = player
         self.notificationCenter = notificationCenter
         self.player.automaticallyWaitsToMinimizeStalling = true
+        self.player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        self.player.allowsExternalPlayback = true
     }
 
     deinit {
