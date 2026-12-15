@@ -69,6 +69,7 @@ struct DesignSystemTests {
         _ = AppColors.labelPrimary
         _ = AppColors.labelSecondary
 
+        _ = AppTypography.screenTitle
         _ = AppTypography.sectionTitle
         _ = AppTypography.playerTitle
         _ = AppTypography.rowTitle

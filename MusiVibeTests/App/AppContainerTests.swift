@@ -7,22 +7,30 @@ import Testing
 @Suite("AppContainerTests")
 struct AppContainerTests {
     @MainActor
-    @Test func appContainerStartsOnDiscoverAndRoutesQuickSearchToMusic() {
+    @Test func appContainerStartsOnHomeAndRoutesQuickSearchAndArtistSearchToMusic() {
         let authorizer = SecretsConfigAuthorizer(
             infoDictionary: ["YOUTUBE_API_KEY": "TEST_YOUTUBE_API_KEY_VALUE"],
             bundleIdentifier: "com.musivibe.ios"
         )
         let container = AppContainer(authorizer: authorizer)
 
-        #expect(container.selectedTab == .discover)
+        #expect(container.selectedTab == .home)
         #expect(container.isAPIKeyConfigured == true)
         #expect(container.musicSearchViewModel.isSearchPresented == false)
+        #expect(container.musicSearchViewModel.searchFocusTrigger == 0)
 
         _ = RootTabView(container: container)
 
         container.openQuickSearch()
         #expect(container.selectedTab == .music)
         #expect(container.musicSearchViewModel.isSearchPresented == true)
+        #expect(container.musicSearchViewModel.searchFocusTrigger == 1)
+
+        container.selectedTab = .home
+        container.openSearch(for: "Daft Punk")
+        #expect(container.selectedTab == .music)
+        #expect(container.musicSearchViewModel.queryText == "Daft Punk")
+        container.musicSearchViewModel.tearDown()
     }
 
     @MainActor
@@ -45,7 +53,7 @@ struct AppContainerTests {
 
         for authorizer in unconfiguredAuthorizers {
             let container = AppContainer(authorizer: authorizer)
-            #expect(container.selectedTab == .discover)
+            #expect(container.selectedTab == .home)
             #expect(container.isAPIKeyConfigured == false)
 
             _ = RootTabView(container: container)
@@ -59,21 +67,24 @@ struct AppContainerTests {
         }
     }
 
-    @Test func appTabUsesThreeSingleWordTabsWithCanonicalKeysAndFilledSymbols() {
-        #expect(AppTab.allCases == [.discover, .music, .library])
+    @Test func appTabUsesFourSingleWordTabsWithCanonicalKeysAndFilledSymbols() {
+        #expect(AppTab.allCases == [.home, .discover, .music, .library])
 
         for tab in AppTab.allCases {
             #expect(tab.id == tab.rawValue)
         }
 
+        #expect(AppTab.home.titleKey == "tab.home")
         #expect(AppTab.discover.titleKey == "tab.discover")
         #expect(AppTab.music.titleKey == "tab.music")
         #expect(AppTab.library.titleKey == "tab.library")
 
+        #expect(AppTab.home.localizedTitleKey == LocalizedStringKey("tab.home"))
         #expect(AppTab.discover.localizedTitleKey == LocalizedStringKey("tab.discover"))
         #expect(AppTab.music.localizedTitleKey == LocalizedStringKey("tab.music"))
         #expect(AppTab.library.localizedTitleKey == LocalizedStringKey("tab.library"))
 
+        #expect(AppTab.home.symbolName == "house.fill")
         #expect(AppTab.discover.symbolName == "sparkles")
         #expect(AppTab.music.symbolName == "music.note.list")
         #expect(AppTab.library.symbolName == "square.stack.fill")
@@ -82,7 +93,7 @@ struct AppContainerTests {
     @MainActor
     @Test func liveContainerFactoryConstructsCleanly() {
         let container = AppContainer.live()
-        #expect(container.selectedTab == .discover)
+        #expect(container.selectedTab == .home)
         #expect(container.catalogService is YouTubeAPIService)
         _ = container.isAPIKeyConfigured
         _ = RootTabView(container: container)

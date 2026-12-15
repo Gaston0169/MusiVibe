@@ -5,7 +5,7 @@ import SwiftData
 @MainActor
 @Observable
 final class AppContainer {
-    var selectedTab: AppTab = .discover
+    var selectedTab: AppTab = .home
     let authorizer: any APIRequestAuthorizer
     let catalogService: any MusicCatalogService
     let modelContainer: ModelContainer
@@ -81,5 +81,12 @@ final class AppContainer {
         if isAPIKeyConfigured {
             musicSearchViewModel.requestSearchFocus()
         }
+    }
+
+    func openSearch(for query: String) {
+        selectedTab = .music
+        guard isAPIKeyConfigured else { return }
+        musicSearchViewModel.queryText = query
+        musicSearchViewModel.submitSearch()
     }
 }

@@ -26,69 +26,8 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        List {
-            if let errorKey = viewModel.errorMessageKey {
-                Section {
-                    LibraryErrorBannerRow(
-                        errorKey: errorKey,
-                        onDismiss: { viewModel.dismissError() }
-                    )
-                }
-            }
-
-            if viewModel.isImportingAudio {
-                Section {
-                    HStack(spacing: AppMetrics.bezelControlPadding) {
-                        ProgressView()
-                            .accessibilityHidden(true)
-
-                        Text(LocalizedStringKey("library.local_audio.importing"))
-                            .font(AppTypography.rowSubtitle)
-                            .foregroundStyle(AppColors.labelSecondary)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(
-                        maxWidth: .infinity,
-                        minHeight: AppMetrics.minTouchTarget,
-                        alignment: .leading
-                    )
-                    .accessibilityElement(children: .combine)
-                }
-            }
-
-            if viewModel.isFiltering
-                && viewModel.filteredPlaylists.isEmpty
-                && viewModel.filteredFavorites.isEmpty
-                && viewModel.filteredHistory.isEmpty
-                && viewModel.filteredImportedTracks.isEmpty {
-                Section {
-                    StateFeedbackView(
-                        .empty(
-                            symbol: "magnifyingglass",
-                            titleKey: LocalizedStringKey("library.filter.empty.title"),
-                            messageKey: LocalizedStringKey("library.filter.empty.message")
-                        )
-                    )
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets())
-                }
-            } else {
-                collectionsSection
-                if !viewModel.isFiltering || !viewModel.filteredPlaylists.isEmpty {
-                    playlistsSection
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .contentMargins(.top, 8, for: .scrollContent)
-        .searchable(
-            text: $viewModel.filterText,
-            prompt: LocalizedStringKey("library.filter.prompt")
-        )
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+        VStack(spacing: 0) {
+            FixedTopHeaderView(AppTab.library.localizedTitleKey) {
                 Menu {
                     Button {
                         activeSheet = .createPlaylist
@@ -109,13 +48,84 @@ struct LibraryView: View {
                     }
                     .disabled(viewModel.isImportingAudio)
                 } label: {
-                    Label(
-                        LocalizedStringKey("action.create"),
-                        systemImage: "plus"
-                    )
+                    Image(systemName: "plus")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(AppColors.brandAccent)
+                        .frame(
+                            minWidth: AppMetrics.minTouchTarget,
+                            minHeight: AppMetrics.minTouchTarget
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(LocalizedStringKey("action.create"))
+            }
+
+            InlineSearchFieldBar(
+                text: $viewModel.filterText,
+                promptKey: LocalizedStringKey("library.filter.prompt"),
+                submitLabel: .done
+            )
+
+            List {
+                if let errorKey = viewModel.errorMessageKey {
+                    Section {
+                        LibraryErrorBannerRow(
+                            errorKey: errorKey,
+                            onDismiss: { viewModel.dismissError() }
+                        )
+                    }
+                }
+
+                if viewModel.isImportingAudio {
+                    Section {
+                        HStack(spacing: AppMetrics.bezelControlPadding) {
+                            ProgressView()
+                                .accessibilityHidden(true)
+
+                            Text(LocalizedStringKey("library.local_audio.importing"))
+                                .font(AppTypography.rowSubtitle)
+                                .foregroundStyle(AppColors.labelSecondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: AppMetrics.minTouchTarget,
+                            alignment: .leading
+                        )
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+
+                if viewModel.isFiltering
+                    && viewModel.filteredPlaylists.isEmpty
+                    && viewModel.filteredFavorites.isEmpty
+                    && viewModel.filteredHistory.isEmpty
+                    && viewModel.filteredImportedTracks.isEmpty {
+                    Section {
+                        StateFeedbackView(
+                            .empty(
+                                symbol: "magnifyingglass",
+                                titleKey: LocalizedStringKey("library.filter.empty.title"),
+                                messageKey: LocalizedStringKey("library.filter.empty.message")
+                            )
+                        )
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets())
+                    }
+                } else {
+                    collectionsSection
+                    if !viewModel.isFiltering || !viewModel.filteredPlaylists.isEmpty {
+                        playlistsSection
+                    }
                 }
             }
+            .listStyle(.insetGrouped)
+            .contentMargins(.top, 8, for: .scrollContent)
         }
+        .background(AppColors.backgroundPrimary)
         .fileImporter(
             isPresented: $isShowingAudioImporter,
             allowedContentTypes: [.audio],
@@ -371,12 +381,13 @@ struct FavoritesListView: View {
 
                     Section {
                         let tracks = viewModel.filteredFavorites
-                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                        ForEach(tracks) { track in
                             TrackRowView(
                                 track: track,
                                 isFavorite: true,
                                 onTap: {
-                                    playerCoordinator.play(tracks: tracks, startingAt: index)
+                                    let startIndex = tracks.firstIndex(where: { $0.id == track.id }) ?? 0
+                                    playerCoordinator.play(tracks: tracks, startingAt: startIndex)
                                 }
                             ) {
                                 Button {
@@ -489,14 +500,15 @@ struct ListeningHistoryView: View {
                     Section {
                         let items = viewModel.filteredHistory
                         let tracks = items.map(\.track)
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        ForEach(items) { item in
                             let isFavorite = favoriteIDs.contains(item.track.id)
 
                             TrackRowView(
                                 track: item.track,
                                 isFavorite: isFavorite,
                                 onTap: {
-                                    playerCoordinator.play(tracks: tracks, startingAt: index)
+                                    let startIndex = tracks.firstIndex(where: { $0.id == item.track.id }) ?? 0
+                                    playerCoordinator.play(tracks: tracks, startingAt: startIndex)
                                 }
                             ) {
                                 Button {

@@ -890,6 +890,79 @@ struct PlayerCoordinatorTests {
         #expect(harness.nowPlaying.clearCalls >= 1)
     }
 
+    @Test func youTubeAutoResumesOnForegroundReturnOnlyWhenSuspendedOutsideManualPause() async throws {
+        let harness = try makeHarness()
+        defer { harness.coordinator.tearDown() }
+
+        let ytTrack = Self.makeYouTubeTrack(id: "bg-resume-1", videoID: "resumeVid01")
+        harness.coordinator.play(ytTrack)
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+
+        let playCallsBeforeBackground = harness.youTube.playCalls
+
+        // Backgrounding while playing (non-PiP) and getting suspended by WebKit auto-resumes on foreground return.
+        harness.coordinator.handleSceneWillResignActive()
+        harness.coordinator.handleSceneDidEnterBackground()
+        harness.youTube.emit(.stateChanged(.paused))
+        await settle { harness.coordinator.playbackState == .paused }
+
+        harness.coordinator.handleSceneDidBecomeActive()
+        #expect(harness.youTube.playCalls == playCallsBeforeBackground + 1)
+
+        // Manual pause before backgrounding stays paused upon returning to foreground.
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+        harness.coordinator.pause()
+        harness.youTube.emit(.stateChanged(.paused))
+        await settle { harness.coordinator.playbackState == .paused }
+
+        let playCallsAfterManualPause = harness.youTube.playCalls
+        harness.coordinator.handleSceneWillResignActive()
+        harness.coordinator.handleSceneDidEnterBackground()
+        harness.coordinator.handleSceneDidBecomeActive()
+        #expect(harness.youTube.playCalls == playCallsAfterManualPause)
+
+        // Route change (headphones unplugged) while backgrounded clears auto-resume so audio does not blast speakers.
+        harness.coordinator.playOrResume()
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+
+        harness.coordinator.handleSceneWillResignActive()
+        harness.coordinator.handleSceneDidEnterBackground()
+        harness.audioSession.emit(.routeChanged(.oldDeviceUnavailable))
+        await settle { harness.youTube.pauseCalls >= 2 }
+
+        let playCallsAfterUnplug = harness.youTube.playCalls
+        harness.coordinator.handleSceneDidBecomeActive()
+        #expect(harness.youTube.playCalls == playCallsAfterUnplug)
+
+        // Reaching end of queue while backgrounded must NOT auto-replay on foreground return.
+        harness.coordinator.playOrResume()
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+        harness.coordinator.handleSceneWillResignActive()
+        harness.coordinator.handleSceneDidEnterBackground()
+        harness.youTube.emit(.trackEnded)
+        await settle { harness.coordinator.playbackState == .paused }
+        let playCallsAfterTrackEnd = harness.youTube.playCalls
+        harness.coordinator.handleSceneDidBecomeActive()
+        #expect(harness.youTube.playCalls == playCallsAfterTrackEnd)
+
+        // Auto-PiP activating after resignActive + pausing inside PiP must NOT auto-resume on foreground return.
+        harness.coordinator.play(ytTrack)
+        harness.youTube.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+        harness.coordinator.handleSceneWillResignActive()
+        harness.youTube.emit(.pictureInPictureChanged(true))
+        await settle { harness.coordinator.isPictureInPictureActive }
+        harness.youTube.emit(.stateChanged(.paused))
+        await settle { harness.coordinator.playbackState == .paused }
+        let playCallsAfterPiPPause = harness.youTube.playCalls
+        harness.coordinator.handleSceneDidBecomeActive()
+        #expect(harness.youTube.playCalls == playCallsAfterPiPPause)
+    }
+
     // MARK: - 11. Deallocation Without Retain Cycles
 
     @Test func coordinatorDeallocatesWithoutRetainCycles() async throws {

@@ -17,27 +17,47 @@ struct DiscoverView: View {
     var body: some View {
         let discoverViewModel = viewModel
 
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
-                if let refreshErrorKey = viewModel.refreshErrorKey {
-                    refreshErrorBanner(messageKey: refreshErrorKey)
+        VStack(spacing: 0) {
+            FixedTopHeaderView(AppTab.discover.localizedTitleKey) {
+                Button {
+                    onOpenSearch()
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(AppColors.brandAccent)
+                        .frame(
+                            minWidth: AppMetrics.minTouchTarget,
+                            minHeight: AppMetrics.minTouchTarget
+                        )
+                        .contentShape(Rectangle())
                 }
-
-                trendingSection
-
-                moodsSection
-
-                if !viewModel.remainingTrendingTracks.isEmpty {
-                    moreTrendingSection
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(LocalizedStringKey("action.search"))
             }
-            .padding(.top, 4)
-            .padding(.bottom, AppMetrics.borderlessControlPadding)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 24) {
+                    if let refreshErrorKey = viewModel.refreshErrorKey {
+                        refreshErrorBanner(messageKey: refreshErrorKey)
+                    }
+
+                    trendingSection
+
+                    moodsSection
+
+                    if !viewModel.remainingTrendingTracks.isEmpty {
+                        moreTrendingSection
+                    }
+                }
+                .padding(.top, 12)
+                .padding(.bottom, AppMetrics.borderlessControlPadding)
+            }
+            .background(AppColors.backgroundPrimary)
+            .refreshable {
+                await discoverViewModel.refresh()
+            }
         }
         .background(AppColors.backgroundPrimary)
-        .refreshable {
-            await discoverViewModel.refresh()
-        }
         .task {
             viewModel.loadIfNeeded()
         }

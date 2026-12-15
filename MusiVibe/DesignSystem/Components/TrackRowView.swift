@@ -117,7 +117,7 @@ struct TrackRowView<MenuContent: View>: View {
                     )
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
         } else {
             content()
                 .frame(
@@ -158,17 +158,19 @@ struct TrackRowView<MenuContent: View>: View {
             Menu {
                 menuContent()
             } label: {
-                Label(LocalizedStringKey("action.more"), systemImage: "ellipsis")
-                    .labelStyle(.iconOnly)
+                Image(systemName: "ellipsis")
                     .font(AppTypography.rowTitle)
                     .foregroundStyle(AppColors.labelSecondary)
                     .frame(
-                        minWidth: AppMetrics.minTouchTarget,
-                        minHeight: AppMetrics.minTouchTarget
+                        width: AppMetrics.minTouchTarget,
+                        height: AppMetrics.minTouchTarget
                     )
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
+            .fixedSize()
+            .transaction { $0.animation = nil }
+            .accessibilityLabel(LocalizedStringKey("action.more"))
         }
     }
 }

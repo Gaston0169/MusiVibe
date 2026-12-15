@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Native iOS 26 3-tab Liquid Glass navigation shell over opaque content layers,
+/// Native iOS 26 4-tab Liquid Glass navigation shell over opaque content layers,
 /// hosting a persistent root `PersistentPlayerOverlay` so the YouTube `WKWebView` survives navigation and transitions.
 struct RootTabView: View {
     @Bindable var container: AppContainer
@@ -18,21 +18,26 @@ struct RootTabView: View {
     var body: some View {
         ZStack {
             TabView(selection: $container.selectedTab) {
+                Tab(value: AppTab.home) {
+                    tabNavigationStack(for: .home) {
+                        HomeStatsView(
+                            libraryViewModel: container.libraryViewModel,
+                            playerCoordinator: container.playerCoordinator,
+                            onExploreDiscover: {
+                                openDiscoverWithMotion()
+                            },
+                            onSearchArtist: { artistName in
+                                openSearchWithMotion(for: artistName)
+                            }
+                        )
+                    }
+                } label: {
+                    Label(AppTab.home.localizedTitleKey, systemImage: AppTab.home.symbolName)
+                }
+
                 Tab(value: AppTab.discover) {
                     tabNavigationStack(for: .discover) {
                         discoverContent
-                            .toolbar {
-                                ToolbarItem(placement: .topBarTrailing) {
-                                    Button {
-                                        openQuickSearchWithMotion()
-                                    } label: {
-                                        Label(
-                                            LocalizedStringKey("action.search"),
-                                            systemImage: "magnifyingglass"
-                                        )
-                                    }
-                                }
-                            }
                     }
                 } label: {
                     Label(AppTab.discover.localizedTitleKey, systemImage: AppTab.discover.symbolName)
@@ -92,7 +97,7 @@ struct RootTabView: View {
     @ViewBuilder
     private var discoverContent: some View {
         if !container.isAPIKeyConfigured {
-            apiKeyMissingFeedback
+            apiKeyMissingFeedback(for: .discover)
         } else {
             DiscoverView(
                 viewModel: container.discoverViewModel,
@@ -107,7 +112,7 @@ struct RootTabView: View {
     @ViewBuilder
     private var musicContent: some View {
         if !container.isAPIKeyConfigured {
-            apiKeyMissingFeedback
+            apiKeyMissingFeedback(for: .music)
         } else {
             MusicSearchView(
                 viewModel: container.musicSearchViewModel,
@@ -118,14 +123,21 @@ struct RootTabView: View {
         }
     }
 
-    private var apiKeyMissingFeedback: some View {
-        StateFeedbackView(
-            .empty(
-                symbol: "key.fill",
-                titleKey: "state.api_key_missing.title",
-                messageKey: "state.api_key_missing.message"
+    private func apiKeyMissingFeedback(for tab: AppTab) -> some View {
+        VStack(spacing: 0) {
+            FixedTopHeaderView(tab.localizedTitleKey)
+
+            StateFeedbackView(
+                .empty(
+                    symbol: "key.fill",
+                    titleKey: "state.api_key_missing.title",
+                    messageKey: "state.api_key_missing.message"
+                )
             )
-        )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(AppColors.backgroundPrimary)
+        }
+        .background(AppColors.backgroundPrimary)
     }
 
     private func tabNavigationStack<Content: View>(
@@ -136,13 +148,25 @@ struct RootTabView: View {
             content()
                 .background(AppColors.backgroundPrimary)
                 .navigationTitle(tab.localizedTitleKey)
-                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private func openDiscoverWithMotion() {
+        withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
+            container.selectedTab = .discover
         }
     }
 
     private func openQuickSearchWithMotion() {
         withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
             container.openQuickSearch()
+        }
+    }
+
+    private func openSearchWithMotion(for query: String) {
+        withAnimation(AppMotion.standardSpring(reduceMotion: reduceMotion)) {
+            container.openSearch(for: query)
         }
     }
 

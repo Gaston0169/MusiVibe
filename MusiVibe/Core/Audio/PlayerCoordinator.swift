@@ -71,6 +71,7 @@ final class PlayerCoordinator {
 
     @ObservationIgnored private var activeEngineKind: ActiveEngineKind? = nil
     @ObservationIgnored private var wasPlayingBeforeInterruption: Bool = false
+    @ObservationIgnored private var wasPlayingYouTubeBeforeBackground: Bool = false
     @ObservationIgnored private var skippedUnplayableTrackIDs: Set<String> = []
     @ObservationIgnored private var recordedPlaySessionID: UUID? = nil
     @ObservationIgnored private var currentPlaySessionID: UUID? = nil
@@ -175,6 +176,7 @@ final class PlayerCoordinator {
 
     func pause() {
         wasPlayingBeforeInterruption = false
+        wasPlayingYouTubeBeforeBackground = false
         activeEngine?.pause()
     }
 
@@ -330,6 +332,7 @@ final class PlayerCoordinator {
         isPlayerExpanded = false
         isFloatingVideoEnabled = false
         wasPlayingBeforeInterruption = false
+        wasPlayingYouTubeBeforeBackground = false
         skippedUnplayableTrackIDs.removeAll()
         currentPlaySessionID = nil
         recordedPlaySessionID = nil
@@ -351,6 +354,9 @@ final class PlayerCoordinator {
         guard hasActiveSession, let activeEngineKind else {
             return
         }
+        if activeEngineKind == .youTube, (isPlaying || isLoading), !isPictureInPictureActive {
+            wasPlayingYouTubeBeforeBackground = true
+        }
         if isPlaying || isLoading {
             try? audioSessionManager.activateForPlayback()
         }
@@ -364,6 +370,9 @@ final class PlayerCoordinator {
         guard hasActiveSession, let activeEngineKind else {
             nowPlayingController.clear()
             return
+        }
+        if activeEngineKind == .youTube, (isPlaying || isLoading), !isPictureInPictureActive {
+            wasPlayingYouTubeBeforeBackground = true
         }
         if isPlaying || isLoading {
             try? audioSessionManager.activateForPlayback()
@@ -386,6 +395,10 @@ final class PlayerCoordinator {
         syncNowPlaying()
         if activeEngineKind == .youTube {
             (youTubeEngine as? YouTubePlayerEngine)?.syncPlaybackState()
+            if wasPlayingYouTubeBeforeBackground {
+                wasPlayingYouTubeBeforeBackground = false
+                playOrResume()
+            }
         }
     }
 
@@ -473,6 +486,7 @@ final class PlayerCoordinator {
         }
 
         wasPlayingBeforeInterruption = false
+        wasPlayingYouTubeBeforeBackground = false
         currentTrack = track
         currentTime = 0
         duration = track.durationSeconds
@@ -498,6 +512,7 @@ final class PlayerCoordinator {
         case .stateChanged(let newState):
             switch newState {
             case .failed(let error):
+                wasPlayingYouTubeBeforeBackground = false
                 if case .notEmbeddable(let videoID) = error {
                     handleNotEmbeddable(videoID: videoID)
                 } else {
@@ -538,6 +553,7 @@ final class PlayerCoordinator {
             if let nextTrack = queue.advance(userInitiated: false) {
                 startTrack(nextTrack, autoPlay: true)
             } else {
+                wasPlayingYouTubeBeforeBackground = false
                 playbackState = .paused
                 if let duration {
                     currentTime = duration
@@ -547,6 +563,9 @@ final class PlayerCoordinator {
 
         case .pictureInPictureChanged(let active):
             isPictureInPictureActive = active
+            if active {
+                wasPlayingYouTubeBeforeBackground = false
+            }
         }
     }
 
@@ -589,6 +608,7 @@ final class PlayerCoordinator {
         }
 
         queue = previousQueue
+        wasPlayingYouTubeBeforeBackground = false
         playbackState = .failed(error)
         syncNowPlaying()
     }
@@ -597,6 +617,7 @@ final class PlayerCoordinator {
         switch event {
         case .interruptionBegan:
             wasPlayingBeforeInterruption = isPlaying
+            wasPlayingYouTubeBeforeBackground = false
             if isPlaying {
                 activeEngine?.pause()
             }
@@ -610,6 +631,7 @@ final class PlayerCoordinator {
 
         case .routeChanged(.oldDeviceUnavailable):
             wasPlayingBeforeInterruption = false
+            wasPlayingYouTubeBeforeBackground = false
             if isPlaying || isLoading {
                 activeEngine?.pause()
             }

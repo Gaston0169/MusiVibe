@@ -96,14 +96,15 @@ struct LocalAudioListView: View {
                     }
 
                     Section {
-                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                        ForEach(tracks) { track in
                             let isFavorite = favoriteIDs.contains(track.id)
 
                             TrackRowView(
                                 track: track,
                                 isFavorite: isFavorite,
                                 onTap: {
-                                    playerCoordinator.play(tracks: tracks, startingAt: index)
+                                    let startIndex = tracks.firstIndex(where: { $0.id == track.id }) ?? 0
+                                    playerCoordinator.play(tracks: tracks, startingAt: startIndex)
                                 }
                             ) {
                                 Button {

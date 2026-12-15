@@ -90,6 +90,7 @@ final class MusicSearchViewModel {
         }
     }
     var isSearchPresented: Bool = false
+    private(set) var searchFocusTrigger: Int = 0
 
     private(set) var submittedQuery: String? = nil
     private(set) var recentSearches: [SearchHistoryItem] = []
@@ -218,6 +219,7 @@ final class MusicSearchViewModel {
 
     func requestSearchFocus() {
         isSearchPresented = true
+        searchFocusTrigger &+= 1
     }
 
     func onQueryTextChanged() {

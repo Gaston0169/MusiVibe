@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// Root content view for the unified Music search tab with native `.searchable` and `.searchScopes`,
+/// Root content view for the unified Music search tab with a fixed top-left header, inline search bar,
 /// local history suggestions, zero-unit scope projection, pagination, and full playback wiring.
 struct MusicSearchView: View {
     @Bindable var viewModel: MusicSearchViewModel
@@ -13,48 +13,60 @@ struct MusicSearchView: View {
     @State private var isShowingClearHistoryConfirmation = false
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
+    private var showsScopePicker: Bool {
+        !viewModel.queryText.isEmpty || viewModel.submittedQuery != nil
+    }
+
     var body: some View {
-        contentBody
-            .searchable(
+        VStack(spacing: 0) {
+            FixedTopHeaderView(AppTab.music.localizedTitleKey)
+
+            InlineSearchFieldBar(
                 text: $viewModel.queryText,
-                isPresented: $viewModel.isSearchPresented,
-                prompt: LocalizedStringKey("search.prompt")
+                promptKey: LocalizedStringKey("search.prompt"),
+                focusRequestTrigger: viewModel.searchFocusTrigger,
+                onSubmit: {
+                    viewModel.submitSearch()
+                }
             )
-            .searchScopes($viewModel.selectedScope) {
-                ForEach(SearchScope.allCases) { scope in
-                    Text(LocalizedStringKey(scope.localizedTitleKey))
-                        .tag(scope)
+
+            if showsScopePicker {
+                Picker(LocalizedStringKey("action.search"), selection: $viewModel.selectedScope) {
+                    ForEach(SearchScope.allCases) { scope in
+                        Text(LocalizedStringKey(scope.localizedTitleKey))
+                            .tag(scope)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, AppMetrics.screenHorizontalPadding)
+                .padding(.bottom, 8)
+                .background(AppColors.backgroundPrimary)
             }
-            .onSubmit(of: .search) {
-                viewModel.submitSearch()
+
+            contentBody
+        }
+        .background(AppColors.backgroundPrimary)
+        .onChange(of: viewModel.queryText) { _, _ in
+            viewModel.onQueryTextChanged()
+        }
+        .task {
+            viewModel.loadSearchHistory()
+        }
+        .sheet(item: $trackForPlaylist) { track in
+            AddToPlaylistSheet(track: track, viewModel: libraryViewModel)
+        }
+        .confirmationDialog(
+            LocalizedStringKey("search.history.clear.confirm_title"),
+            isPresented: $isShowingClearHistoryConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(LocalizedStringKey("action.clear"), role: .destructive) {
+                viewModel.clearSearchHistory()
             }
-            .onChange(of: viewModel.queryText) { _, _ in
-                viewModel.onQueryTextChanged()
-            }
-            .onChange(of: viewModel.isSearchPresented) { _, isPresented in
-                if !isPresented {
-                    viewModel.dismissInlineValidation()
-                }
-            }
-            .task {
-                viewModel.loadSearchHistory()
-            }
-            .sheet(item: $trackForPlaylist) { track in
-                AddToPlaylistSheet(track: track, viewModel: libraryViewModel)
-            }
-            .confirmationDialog(
-                LocalizedStringKey("search.history.clear.confirm_title"),
-                isPresented: $isShowingClearHistoryConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button(LocalizedStringKey("action.clear"), role: .destructive) {
-                    viewModel.clearSearchHistory()
-                }
-                Button(LocalizedStringKey("action.cancel"), role: .cancel) {}
-            } message: {
-                Text(LocalizedStringKey("search.history.clear.confirm_message"))
-            }
+            Button(LocalizedStringKey("action.cancel"), role: .cancel) {}
+        } message: {
+            Text(LocalizedStringKey("search.history.clear.confirm_message"))
+        }
     }
 
     // MARK: - Content Routing
