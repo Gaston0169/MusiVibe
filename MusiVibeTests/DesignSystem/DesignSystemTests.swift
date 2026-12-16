@@ -116,11 +116,15 @@ struct DesignSystemTests {
     @Test func artworkURLResolverAcceptsYouTubeCDNsAndRejectsUntrustedHosts() throws {
         let youtubeThumbnail = try #require(URL(string: "https://i.ytimg.com/vi/abc/hqdefault.jpg"))
         let googleAvatar = try #require(URL(string: "https://yt3.googleusercontent.com/avatar"))
+        let localArtwork = try #require(URL(string: "file:///tmp/ImportedArtwork/cover.jpg"))
+        let disallowedLocalFile = try #require(URL(string: "file:///tmp/ImportedAudio/song.mp3"))
         let insecureThumbnail = try #require(URL(string: "http://i.ytimg.com/vi/abc/hqdefault.jpg"))
         let untrustedHost = try #require(URL(string: "https://evil.example.com/a.jpg"))
 
         #expect(ArtworkURLResolver.validatedURL(from: youtubeThumbnail) == youtubeThumbnail)
         #expect(ArtworkURLResolver.validatedURL(from: googleAvatar) == googleAvatar)
+        #expect(ArtworkURLResolver.validatedURL(from: localArtwork) == localArtwork)
+        #expect(ArtworkURLResolver.validatedURL(from: disallowedLocalFile) == nil)
         #expect(ArtworkURLResolver.validatedURL(from: nil) == nil)
         #expect(ArtworkURLResolver.validatedURL(from: insecureThumbnail) == nil)
         #expect(ArtworkURLResolver.validatedURL(from: untrustedHost) == nil)

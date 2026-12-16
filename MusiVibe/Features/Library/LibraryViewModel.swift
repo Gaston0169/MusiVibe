@@ -116,8 +116,32 @@ final class LibraryViewModel {
         } catch {
             for draft in drafts {
                 localAudioStore.deleteAudioFile(relativeFileName: draft.relativeFileName)
+                if let artworkFileName = draft.artworkRelativeFileName {
+                    localAudioStore.deleteArtworkFile(relativeFileName: artworkFileName)
+                }
             }
             handleError(error)
+        }
+    }
+
+    @discardableResult
+    func addDirectAudioStream(
+        title: String,
+        artistName: String,
+        urlString: String
+    ) -> Track? {
+        do {
+            let track = try repository.addDirectAudioStream(
+                title: title,
+                artistName: artistName,
+                urlString: urlString
+            )
+            importedTracks = try repository.fetchImportedTracks()
+            errorMessageKey = nil
+            return track
+        } catch {
+            handleError(error)
+            return nil
         }
     }
 
@@ -260,6 +284,8 @@ final class LibraryViewModel {
         switch error {
         case .invalidPlaylistName:
             errorMessageKey = "playlist.error.invalid_name"
+        case .invalidDirectAudioURL:
+            errorMessageKey = "library.direct_stream.error.invalid_url"
         case .invalidSearchQuery, .playlistNotFound, .persistenceFailed:
             errorMessageKey = "playlist.error.operation_failed"
         }

@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import ImageIO
 
 /// Immutable metadata draft produced after copying a local audio file into MusiVibe's sandbox storage.
 struct ImportedLocalAudioDraft: Equatable, Sendable {
@@ -9,13 +10,32 @@ struct ImportedLocalAudioDraft: Equatable, Sendable {
     let artistName: String
     let durationSeconds: Double?
     let relativeFileName: String
+    let artworkRelativeFileName: String?
+
+    init(
+        trackID: String,
+        title: String,
+        artistName: String,
+        durationSeconds: Double?,
+        relativeFileName: String,
+        artworkRelativeFileName: String? = nil
+    ) {
+        self.trackID = trackID
+        self.title = title
+        self.artistName = artistName
+        self.durationSeconds = durationSeconds
+        self.relativeFileName = relativeFileName
+        self.artworkRelativeFileName = artworkRelativeFileName
+    }
 }
 
-/// Storage contract managing local imported audio files with relative container-safe filenames.
+/// Storage contract managing local imported audio files and extracted artwork with relative container-safe filenames.
 protocol LocalAudioStoring: Sendable {
     func fileURL(forRelativeFileName relativeFileName: String) -> URL?
+    func artworkFileURL(forRelativeFileName relativeFileName: String) -> URL?
     func importAudioFiles(from urls: [URL]) async -> [ImportedLocalAudioDraft]
     func deleteAudioFile(relativeFileName: String)
+    func deleteArtworkFile(relativeFileName: String)
 }
 
 /// File-backed store persisting user-imported audio files inside `Application Support/MusiVibe/ImportedAudio/`.
@@ -24,16 +44,23 @@ struct LocalAudioStore: LocalAudioStoring {
         "mp3", "m4a", "wav", "flac", "aac", "aiff", "caf", "mp4"
     ]
     static let directoryName = "ImportedAudio"
+    static let artworkDirectoryName = "ImportedArtwork"
     private static let appDirectoryName = "MusiVibe"
+    private static let maxArtworkByteCount = 10 * 1024 * 1024
 
     let baseDirectoryURL: URL
+    let artworkDirectoryURL: URL
     private let defaultArtistName: String
 
     init(
         directoryURL: URL? = nil,
         defaultArtistName: String? = nil
     ) {
-        self.baseDirectoryURL = directoryURL ?? Self.defaultBaseDirectoryURL
+        let resolvedBase = directoryURL ?? Self.defaultBaseDirectoryURL
+        self.baseDirectoryURL = resolvedBase
+        self.artworkDirectoryURL = resolvedBase
+            .deletingLastPathComponent()
+            .appendingPathComponent(Self.artworkDirectoryName, isDirectory: true)
         self.defaultArtistName = defaultArtistName
             ?? String(localized: "library.local_audio.unknown_artist")
     }
@@ -54,38 +81,19 @@ struct LocalAudioStore: LocalAudioStoring {
     }
 
     func fileURL(forRelativeFileName relativeFileName: String) -> URL? {
-        guard !relativeFileName.isEmpty,
-              relativeFileName != ".",
-              relativeFileName != "..",
-              !relativeFileName.contains("/"),
-              !relativeFileName.contains("\\"),
-              !relativeFileName.contains(".."),
-              !relativeFileName.unicodeScalars.contains(where: {
-                  CharacterSet.controlCharacters.contains($0)
-              })
-        else {
-            return nil
-        }
-
-        let candidate = baseDirectoryURL.appendingPathComponent(
-            relativeFileName,
-            isDirectory: false
+        validatedFileURL(
+            relativeFileName: relativeFileName,
+            in: baseDirectoryURL,
+            policy: .directAudio()
         )
-        guard let validated = try? URLValidator.validate(candidate, policy: .directAudio()) else {
-            return nil
-        }
+    }
 
-        let normalizedBase = baseDirectoryURL.standardizedFileURL
-            .path(percentEncoded: false)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let normalizedParent = validated.deletingLastPathComponent().standardizedFileURL
-            .path(percentEncoded: false)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard normalizedParent == normalizedBase else {
-            return nil
-        }
-
-        return validated
+    func artworkFileURL(forRelativeFileName relativeFileName: String) -> URL? {
+        validatedFileURL(
+            relativeFileName: relativeFileName,
+            in: artworkDirectoryURL,
+            policy: .localArtworkFile
+        )
     }
 
     func importAudioFiles(from urls: [URL]) async -> [ImportedLocalAudioDraft] {
@@ -93,7 +101,7 @@ struct LocalAudioStore: LocalAudioStoring {
             return []
         }
 
-        guard ensureBaseDirectoryExists() else {
+        guard ensureDirectoryExists(at: baseDirectoryURL) else {
             return []
         }
 
@@ -123,13 +131,21 @@ struct LocalAudioStore: LocalAudioStoring {
                 resolvedArtist = defaultArtistName
             }
 
+            let artworkRelativeFileName: String?
+            if let artworkData = metadata.artworkData {
+                artworkRelativeFileName = saveEmbeddedArtwork(artworkData, uuid: copied.uuid)
+            } else {
+                artworkRelativeFileName = nil
+            }
+
             drafts.append(
                 ImportedLocalAudioDraft(
                     trackID: "local:\(copied.uuid)",
                     title: resolvedTitle,
                     artistName: resolvedArtist,
                     durationSeconds: metadata.durationSeconds,
-                    relativeFileName: copied.relativeFileName
+                    relativeFileName: copied.relativeFileName,
+                    artworkRelativeFileName: artworkRelativeFileName
                 )
             )
         }
@@ -141,12 +157,14 @@ struct LocalAudioStore: LocalAudioStoring {
         guard let targetURL = fileURL(forRelativeFileName: relativeFileName) else {
             return
         }
-        let fileManager = FileManager.default
-        let path = targetURL.path(percentEncoded: false)
-        guard fileManager.fileExists(atPath: path) else {
+        removeFileIfExists(at: targetURL)
+    }
+
+    func deleteArtworkFile(relativeFileName: String) {
+        guard let targetURL = artworkFileURL(forRelativeFileName: relativeFileName) else {
             return
         }
-        try? fileManager.removeItem(at: targetURL)
+        removeFileIfExists(at: targetURL)
     }
 
     // MARK: - Private Helpers
@@ -162,13 +180,62 @@ struct LocalAudioStore: LocalAudioStoring {
         let title: String?
         let artistName: String?
         let durationSeconds: Double?
+        let artworkData: Data?
     }
 
-    private func ensureBaseDirectoryExists() -> Bool {
+    private func validatedFileURL(
+        relativeFileName: String,
+        in directoryURL: URL,
+        policy: URLValidationPolicy
+    ) -> URL? {
+        guard !relativeFileName.isEmpty,
+              relativeFileName != ".",
+              relativeFileName != "..",
+              !relativeFileName.contains("/"),
+              !relativeFileName.contains("\\"),
+              !relativeFileName.contains(".."),
+              !relativeFileName.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0)
+              })
+        else {
+            return nil
+        }
+
+        let candidate = directoryURL.appendingPathComponent(
+            relativeFileName,
+            isDirectory: false
+        )
+        guard let validated = try? URLValidator.validate(candidate, policy: policy) else {
+            return nil
+        }
+
+        let normalizedBase = directoryURL.standardizedFileURL
+            .path(percentEncoded: false)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let normalizedParent = validated.deletingLastPathComponent().standardizedFileURL
+            .path(percentEncoded: false)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard normalizedParent == normalizedBase else {
+            return nil
+        }
+
+        return validated
+    }
+
+    private func removeFileIfExists(at targetURL: URL) {
+        let fileManager = FileManager.default
+        let path = targetURL.path(percentEncoded: false)
+        guard fileManager.fileExists(atPath: path) else {
+            return
+        }
+        try? fileManager.removeItem(at: targetURL)
+    }
+
+    private func ensureDirectoryExists(at directoryURL: URL) -> Bool {
         let fileManager = FileManager.default
         do {
             try fileManager.createDirectory(
-                at: baseDirectoryURL,
+                at: directoryURL,
                 withIntermediateDirectories: true
             )
             let protectionAttributes: [FileAttributeKey: Any] = [
@@ -176,11 +243,51 @@ struct LocalAudioStore: LocalAudioStoring {
             ]
             try? fileManager.setAttributes(
                 protectionAttributes,
-                ofItemAtPath: baseDirectoryURL.path(percentEncoded: false)
+                ofItemAtPath: directoryURL.path(percentEncoded: false)
             )
             return true
         } catch {
             return false
+        }
+    }
+
+    private func saveEmbeddedArtwork(_ data: Data, uuid: String) -> String? {
+        guard !data.isEmpty,
+              data.count <= Self.maxArtworkByteCount,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0,
+              ensureDirectoryExists(at: artworkDirectoryURL)
+        else {
+            return nil
+        }
+
+        let uti = (CGImageSourceGetType(source) as String?)?.lowercased() ?? ""
+        let fileExtension: String
+        if uti.contains("png") {
+            fileExtension = "png"
+        } else if uti.contains("webp") {
+            fileExtension = "webp"
+        } else {
+            fileExtension = "jpg"
+        }
+
+        let relativeFileName = "\(uuid).\(fileExtension)"
+        guard let destinationURL = artworkFileURL(forRelativeFileName: relativeFileName) else {
+            return nil
+        }
+
+        do {
+            try data.write(to: destinationURL, options: [.atomic])
+            let protectionAttributes: [FileAttributeKey: Any] = [
+                .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication
+            ]
+            try? FileManager.default.setAttributes(
+                protectionAttributes,
+                ofItemAtPath: destinationURL.path(percentEncoded: false)
+            )
+            return relativeFileName
+        } catch {
+            return nil
         }
     }
 
@@ -251,6 +358,7 @@ struct LocalAudioStore: LocalAudioStoring {
         let asset = AVURLAsset(url: fileURL)
         var extractedTitle: String?
         var extractedArtist: String?
+        var extractedArtworkData: Data?
 
         if let commonMetadata = try? await asset.load(.commonMetadata) {
             for item in commonMetadata {
@@ -270,6 +378,12 @@ struct LocalAudioStore: LocalAudioStoring {
                         if !trimmed.isEmpty {
                             extractedArtist = trimmed
                         }
+                    }
+                } else if commonKey == .commonKeyArtwork, extractedArtworkData == nil {
+                    if let data = try? await item.load(.dataValue),
+                       !data.isEmpty,
+                       data.count <= Self.maxArtworkByteCount {
+                        extractedArtworkData = data
                     }
                 }
             }
@@ -292,7 +406,8 @@ struct LocalAudioStore: LocalAudioStoring {
         return ExtractedMetadata(
             title: extractedTitle,
             artistName: extractedArtist,
-            durationSeconds: durationSeconds
+            durationSeconds: durationSeconds,
+            artworkData: extractedArtworkData
         )
     }
 }

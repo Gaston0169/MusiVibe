@@ -4,6 +4,7 @@ import Foundation
 enum LibraryError: Error, Equatable, Sendable {
     case invalidPlaylistName(SecurityError)
     case invalidSearchQuery(SecurityError)
+    case invalidDirectAudioURL(SecurityError)
     case playlistNotFound(UUID)
     case persistenceFailed(String)
 }
@@ -63,9 +64,7 @@ enum StoredTrackCodec: Sendable {
     }
 
     static func validatedArtworkURLString(from url: URL?) -> String? {
-        guard let url,
-              let validated = try? URLValidator.validate(url, policy: .mediaImage)
-        else {
+        guard let validated = ArtworkURLResolver.validatedURL(from: url) else {
             return nil
         }
         return validated.absoluteString
@@ -96,7 +95,7 @@ enum StoredTrackCodec: Sendable {
             }
             source = .youTube(videoID: sourcePayload)
         case directAudioSourceKind:
-            guard let validatedURL = try? URLValidator.validate(sourcePayload, policy: .directAudio()) else {
+            guard let validatedURL = try? URLValidator.validate(sourcePayload, policy: .directAudioPublicHTTPS) else {
                 return nil
             }
             let resolvedURL = Self.reconciledLocalAudioURL(validatedURL)
@@ -105,9 +104,10 @@ enum StoredTrackCodec: Sendable {
             return nil
         }
 
-        let artworkURL = artworkURLString.flatMap {
-            try? URLValidator.validate($0, policy: .mediaImage)
-        }
+        let artworkURL = artworkURLString
+            .flatMap { URL(string: $0) }
+            .flatMap { ArtworkURLResolver.validatedURL(from: $0) }
+            .map { Self.reconciledLocalArtworkURL($0) }
 
         return Track(
             id: id,
@@ -138,6 +138,30 @@ enum StoredTrackCodec: Sendable {
         let fileName = url.lastPathComponent
         guard parentName == LocalAudioStore.directoryName,
               let relocatedURL = localAudioStore.fileURL(forRelativeFileName: fileName),
+              FileManager.default.fileExists(atPath: relocatedURL.path(percentEncoded: false))
+        else {
+            return url
+        }
+        return relocatedURL
+    }
+
+    /// Re-resolves a persisted `ImportedArtwork/<filename>` file URL against the active sandbox directory
+    /// if the container UUID changed across an iOS app reinstall or update.
+    static func reconciledLocalArtworkURL(
+        _ url: URL,
+        localAudioStore: any LocalAudioStoring = LocalAudioStore()
+    ) -> URL {
+        guard url.isFileURL else {
+            return url
+        }
+        let path = url.path(percentEncoded: false)
+        if FileManager.default.fileExists(atPath: path) {
+            return url
+        }
+        let parentName = url.deletingLastPathComponent().lastPathComponent
+        let fileName = url.lastPathComponent
+        guard parentName == LocalAudioStore.artworkDirectoryName,
+              let relocatedURL = localAudioStore.artworkFileURL(forRelativeFileName: fileName),
               FileManager.default.fileExists(atPath: relocatedURL.path(percentEncoded: false))
         else {
             return url

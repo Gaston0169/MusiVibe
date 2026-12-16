@@ -134,8 +134,7 @@ actor ArtworkColorExtractor {
     /// Validates `url`, coalesces concurrent fetches, caches extracted palettes in an LRU table,
     /// and falls back to `ArtworkPalette.defaultDark` on invalid URLs, network failures, or corrupt data.
     func palette(for url: URL?) async -> ArtworkPalette {
-        guard let url,
-              let validatedURL = try? URLValidator.validate(url, policy: .mediaImage)
+        guard let validatedURL = ArtworkURLResolver.validatedURL(from: url)
         else {
             return .defaultDark
         }
@@ -370,6 +369,9 @@ actor ArtworkColorExtractor {
 
     private static func makeDefaultLoader(session: URLSession) -> ImageDataLoader {
         { url in
+            if url.isFileURL {
+                return try Data(contentsOf: url)
+            }
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
             request.cachePolicy = .reloadIgnoringLocalCacheData

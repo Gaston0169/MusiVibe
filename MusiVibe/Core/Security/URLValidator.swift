@@ -6,6 +6,8 @@ enum URLValidationPolicy: Equatable, Sendable {
     case mediaImage
     case webTopLevel
     case directAudio(allowedRemoteHosts: Set<String> = [])
+    case directAudioPublicHTTPS
+    case localArtworkFile
 }
 
 /// Strict URL validator enforcing HTTPS, zero userinfo credentials, port 443, and exact host allowlists.
@@ -47,6 +49,15 @@ enum URLValidator: Sendable {
         if case .directAudio = policy, scheme == "file" {
             return try validateLocalAudioFileURL(url, components: components)
         }
+        if case .directAudioPublicHTTPS = policy, scheme == "file" {
+            return try validateLocalAudioFileURL(url, components: components)
+        }
+        if case .localArtworkFile = policy {
+            guard scheme == "file" else {
+                throw .insecureScheme(components.scheme)
+            }
+            return try validateLocalArtworkFileURL(url, components: components)
+        }
 
         guard scheme == "https" else {
             throw .insecureScheme(components.scheme)
@@ -67,6 +78,13 @@ enum URLValidator: Sendable {
         }
         guard percentHost.lowercased() == host else {
             throw .disallowedHost(percentHost)
+        }
+
+        if case .directAudioPublicHTTPS = policy {
+            guard isPublicHTTPSHost(host) else {
+                throw .disallowedHost(host)
+            }
+            return url
         }
 
         let allowedHosts = allowedHosts(for: policy)
@@ -120,6 +138,117 @@ enum URLValidator: Sendable {
         return url
     }
 
+    private static let allowedLocalArtworkExtensions: Set<String> = [
+        "jpg", "jpeg", "png", "webp"
+    ]
+
+    private static func validateLocalArtworkFileURL(
+        _ url: URL,
+        components: URLComponents
+    ) throws(SecurityError) -> URL {
+        let validated = try validateLocalAudioFileURL(url, components: components)
+        let parentName = validated.deletingLastPathComponent().lastPathComponent
+        let fileExtension = validated.pathExtension.lowercased()
+        guard parentName == LocalAudioStore.artworkDirectoryName,
+              allowedLocalArtworkExtensions.contains(fileExtension)
+        else {
+            throw .invalidURL
+        }
+        return validated
+    }
+
+    /// Rejects loopback, link-local, RFC1918 private, CGNAT, mDNS `.local`, `.internal`,
+    /// single-label hosts, trailing dots, and private IPv6 literals to prevent SSRF on user stream URLs.
+    private static func isPublicHTTPSHost(_ host: String) -> Bool {
+        guard !host.isEmpty,
+              !host.hasPrefix("."),
+              !host.hasSuffix("."),
+              !host.contains("..")
+        else {
+            return false
+        }
+
+        if host == "localhost"
+            || host.hasSuffix(".localhost")
+            || host.hasSuffix(".local")
+            || host.hasSuffix(".internal")
+            || host.hasSuffix(".home.arpa") {
+            return false
+        }
+
+        // Reject IPv6 literals outright for user-entered public stream URLs (eliminates ::1, fe80::, fc00::, mapped IPv4).
+        if host.contains(":") || host.hasPrefix("[") || host.hasSuffix("]") {
+            return false
+        }
+
+        // Check canonical decimal dotted-quad IPv4 literals (rejecting leading zeros to block octal SSRF)
+        // and block private/loopback/link-local/CGNAT/reserved ranges.
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2 else {
+            return false
+        }
+
+        if labels.count == 4, labels.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }) {
+            // Reject octal-like leading zeros (e.g. `0177.0.0.1`, `012.0.0.1`).
+            guard labels.allSatisfy({ !($0.count > 1 && $0.hasPrefix("0")) }) else {
+                return false
+            }
+            let octets = labels.compactMap { Int($0) }
+            guard octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) else {
+                return false
+            }
+            let a = octets[0]
+            let b = octets[1]
+            if a == 0 || a == 10 || a == 127 || a >= 224 {
+                return false
+            }
+            if a == 100 && (64...127).contains(b) {
+                return false
+            }
+            if a == 169 && b == 254 {
+                return false
+            }
+            if a == 172 && (16...31).contains(b) {
+                return false
+            }
+            if a == 192 && b == 168 {
+                return false
+            }
+            if a == 198 && (18...19).contains(b) {
+                return false
+            }
+            return true
+        }
+
+        // For DNS hostnames, enforce strict ASCII LDH labels (`1...63` chars) and an alphabetic or punycode TLD.
+        // This eliminates hex/octal/mixed-radix IPv4 forms (`0x7f.0x0.0x0.0x1`, `127.0x1`, `0xa9.0xfe.0xa9.0xfe`).
+        let allValidDNSLabels = labels.allSatisfy { label in
+            guard !label.isEmpty,
+                  label.count <= 63,
+                  !label.hasPrefix("-"),
+                  !label.hasSuffix("-")
+            else {
+                return false
+            }
+            return label.unicodeScalars.allSatisfy { scalar in
+                let v = scalar.value
+                let isLower = v >= 0x61 && v <= 0x7A
+                let isDigit = v >= 0x30 && v <= 0x39
+                let isHyphen = v == 0x2D
+                return isLower || isDigit || isHyphen
+            }
+        }
+        guard allValidDNSLabels, let tld = labels.last else {
+            return false
+        }
+
+        let isAlphabeticTLD = tld.count >= 2 && tld.unicodeScalars.allSatisfy { scalar in
+            scalar.value >= 0x61 && scalar.value <= 0x7A
+        }
+        let isPunycodeTLD = tld.hasPrefix("xn--") && tld.count > 4
+        return isAlphabeticTLD || isPunycodeTLD
+    }
+
     private static func allowedHosts(for policy: URLValidationPolicy) -> Set<String> {
         switch policy {
         case .api:
@@ -130,6 +259,8 @@ enum URLValidator: Sendable {
             return webTopLevelAllowedHosts
         case .directAudio(let allowedRemoteHosts):
             return Set(allowedRemoteHosts.map { $0.lowercased() })
+        case .directAudioPublicHTTPS, .localArtworkFile:
+            return []
         }
     }
 }

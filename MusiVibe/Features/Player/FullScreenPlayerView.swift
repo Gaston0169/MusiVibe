@@ -607,8 +607,14 @@ struct FullScreenPlayerView: View {
         if coordinator.isPictureInPictureActive {
             return StatusBadge(symbolName: "pip.enter", titleKey: "player.pip.active_banner")
         }
-        if case .directAudio = track.source {
-            return StatusBadge(symbolName: "waveform", titleKey: "player.badge.local_audio")
+        if case .directAudio(let url) = track.source {
+            if url.isFileURL {
+                return StatusBadge(symbolName: "waveform", titleKey: "player.badge.local_audio")
+            }
+            return StatusBadge(
+                symbolName: "antenna.radiowaves.left.and.right",
+                titleKey: "player.badge.direct_stream"
+            )
         }
         if coordinator.isYouTubeSourceActive && coordinator.isVideoVisible {
             return StatusBadge(symbolName: "play.rectangle.fill", titleKey: "player.badge.video")

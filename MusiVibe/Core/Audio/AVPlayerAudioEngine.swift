@@ -116,7 +116,7 @@ final class AVPlayerAudioEngine: PlaybackEngine {
             return
         }
 
-        guard let validatedURL = try? URLValidator.validate(rawURL, policy: .directAudio()) else {
+        guard let validatedURL = try? URLValidator.validate(rawURL, policy: .directAudioPublicHTTPS) else {
             player.pause()
             player.replaceCurrentItem(with: nil)
             continuation.yield(.stateChanged(.failed(.invalidSource)))
@@ -201,7 +201,13 @@ final class AVPlayerAudioEngine: PlaybackEngine {
         guard player.currentItem != nil, time.isFinite else { return }
         let clamped = Self.clampedSeekTime(time, duration: currentDurationSeconds)
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        let generation = playbackGeneration
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            guard finished else { return }
+            Task { @MainActor [weak self] in
+                self?.handleSeekCompleted(seconds: clamped, generation: generation)
+            }
+        }
     }
 
     func stop() {
@@ -248,6 +254,9 @@ final class AVPlayerAudioEngine: PlaybackEngine {
 
         switch status {
         case .readyToPlay:
+            let currentSeconds = CMTimeGetSeconds(player.currentTime())
+            let safeSeconds = (currentSeconds.isFinite && currentSeconds >= 0) ? currentSeconds : 0
+            continuation.yield(.progress(currentTime: safeSeconds, duration: currentDurationSeconds))
             if pendingAutoPlay {
                 player.play()
             } else {
@@ -285,6 +294,11 @@ final class AVPlayerAudioEngine: PlaybackEngine {
     }
 
     private func handlePeriodicTime(seconds: TimeInterval, generation: UInt64) {
+        guard generation == playbackGeneration, seconds.isFinite, seconds >= 0 else { return }
+        continuation.yield(.progress(currentTime: seconds, duration: currentDurationSeconds))
+    }
+
+    private func handleSeekCompleted(seconds: TimeInterval, generation: UInt64) {
         guard generation == playbackGeneration, seconds.isFinite, seconds >= 0 else { return }
         continuation.yield(.progress(currentTime: seconds, duration: currentDurationSeconds))
     }

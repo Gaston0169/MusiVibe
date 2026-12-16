@@ -236,4 +236,95 @@ struct URLValidatorTests {
             return host.contains("%")
         }
     }
+
+    @Test func directAudioPublicHTTPSAcceptsPublicHTTPSAndLocalFilesWhileBlockingSSRF() throws {
+        let validPublicStream = try URLValidator.validate(
+            "https://cdn.example.org/music/track.mp3",
+            policy: .directAudioPublicHTTPS
+        )
+        #expect(validPublicStream.host(percentEncoded: false) == "cdn.example.org")
+
+        let validHLSStream = try URLValidator.validate(
+            "https://radio.example.com:443/live/stream.m3u8",
+            policy: .directAudioPublicHTTPS
+        )
+        #expect(validHLSStream.host(percentEncoded: false) == "radio.example.com")
+
+        let localAudio = try URLValidator.validate(
+            "file:///tmp/song.m4a",
+            policy: .directAudioPublicHTTPS
+        )
+        #expect(localAudio.isFileURL)
+
+        let blockedHosts = [
+            "https://localhost/audio.mp3",
+            "https://sub.localhost/audio.mp3",
+            "https://speaker.local/audio.mp3",
+            "https://service.internal/audio.mp3",
+            "https://router.home.arpa/audio.mp3",
+            "https://intranet/audio.mp3",
+            "https://127.0.0.1/audio.mp3",
+            "https://10.0.0.5/audio.mp3",
+            "https://172.16.0.10/audio.mp3",
+            "https://192.168.1.42/audio.mp3",
+            "https://169.254.169.254/latest/meta-data",
+            "https://100.64.0.1/audio.mp3",
+            "https://0.0.0.0/audio.mp3",
+            "https://0177.0.0.1/audio.mp3",
+            "https://012.0.0.1/audio.mp3",
+            "https://192.0250.0.1/audio.mp3",
+            "https://172.037.0.1/audio.mp3",
+            "https://0144.0100.0.1/audio.mp3",
+            "https://0x7f.0x0.0x0.0x1/audio.mp3",
+            "https://127.0x1/audio.mp3",
+            "https://0x7f.0.0.0x1/audio.mp3",
+            "https://0xa9.0xfe.0xa9.0xfe/latest/meta-data",
+            "https://0xc0.0xa8.0x01.0x01/audio.mp3",
+            "https://[::1]/audio.mp3",
+            "https://[fe80::1]/audio.mp3",
+            "https://example.com./audio.mp3"
+        ]
+        for urlString in blockedHosts {
+            #expect(throws: SecurityError.self) {
+                _ = try URLValidator.validate(urlString, policy: .directAudioPublicHTTPS)
+            }
+        }
+
+        #expect(throws: SecurityError.insecureScheme("http")) {
+            _ = try URLValidator.validate("http://cdn.example.org/track.mp3", policy: .directAudioPublicHTTPS)
+        }
+        #expect(throws: SecurityError.credentialsNotAllowed) {
+            _ = try URLValidator.validate("https://user:pass@cdn.example.org/track.mp3", policy: .directAudioPublicHTTPS)
+        }
+        #expect(throws: SecurityError.disallowedPort(8443)) {
+            _ = try URLValidator.validate("https://cdn.example.org:8443/track.mp3", policy: .directAudioPublicHTTPS)
+        }
+    }
+
+    @Test func localArtworkFilePolicyAcceptsOnlySandboxedImportedArtworkImages() throws {
+        let validJPG = try URLValidator.validate(
+            "file:///var/mobile/Library/Application%20Support/MusiVibe/ImportedArtwork/abc.jpg",
+            policy: .localArtworkFile
+        )
+        #expect(validJPG.isFileURL)
+
+        let validPNG = try URLValidator.validate(
+            "file:///tmp/ImportedArtwork/cover.png",
+            policy: .localArtworkFile
+        )
+        #expect(validPNG.pathExtension == "png")
+
+        #expect(throws: SecurityError.insecureScheme("https")) {
+            _ = try URLValidator.validate("https://i.ytimg.com/vi/abc/hqdefault.jpg", policy: .localArtworkFile)
+        }
+        #expect(throws: SecurityError.invalidURL) {
+            _ = try URLValidator.validate("file:///tmp/ImportedAudio/song.mp3", policy: .localArtworkFile)
+        }
+        #expect(throws: SecurityError.invalidURL) {
+            _ = try URLValidator.validate("file:///tmp/ImportedArtwork/script.html", policy: .localArtworkFile)
+        }
+        #expect(throws: SecurityError.invalidURL) {
+            _ = try URLValidator.validate("file:///tmp/ImportedArtwork/../etc/passwd", policy: .localArtworkFile)
+        }
+    }
 }

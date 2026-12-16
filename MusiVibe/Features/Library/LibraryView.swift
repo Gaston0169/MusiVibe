@@ -14,6 +14,7 @@ struct LibraryView: View {
     private enum LibrarySheet: Identifiable {
         case createPlaylist
         case renamePlaylist(LocalPlaylistSummary)
+        case addDirectStream
 
         var id: String {
             switch self {
@@ -21,6 +22,8 @@ struct LibraryView: View {
                 "create"
             case .renamePlaylist(let playlist):
                 "rename-\(playlist.id.uuidString)"
+            case .addDirectStream:
+                "add-direct-stream"
             }
         }
     }
@@ -47,6 +50,15 @@ struct LibraryView: View {
                         )
                     }
                     .disabled(viewModel.isImportingAudio)
+
+                    Button {
+                        activeSheet = .addDirectStream
+                    } label: {
+                        Label(
+                            LocalizedStringKey("library.direct_stream.add"),
+                            systemImage: "link.badge.plus"
+                        )
+                    }
                 } label: {
                     Image(systemName: "plus")
                         .font(.title3.weight(.semibold))
@@ -160,6 +172,8 @@ struct LibraryView: View {
                 ) { newName in
                     viewModel.renamePlaylist(id: playlist.id, newName: newName)
                 }
+            case .addDirectStream:
+                AddDirectAudioStreamSheet(viewModel: viewModel)
             }
         }
         .confirmationDialog(

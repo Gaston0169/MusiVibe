@@ -11,6 +11,7 @@ struct LocalAudioListView: View {
     @State private var trackPendingDeletion: Track?
     @State private var isShowingDeleteConfirmation = false
     @State private var isShowingAudioImporter = false
+    @State private var isShowingDirectStreamSheet = false
 
     var body: some View {
         let favoriteIDs = viewModel.favoriteTrackIDs
@@ -187,16 +188,35 @@ struct LocalAudioListView: View {
         )
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    isShowingAudioImporter = true
+                Menu {
+                    Button {
+                        isShowingAudioImporter = true
+                    } label: {
+                        Label(
+                            LocalizedStringKey("library.local_audio.import"),
+                            systemImage: "square.and.arrow.down"
+                        )
+                    }
+                    .disabled(viewModel.isImportingAudio)
+
+                    Button {
+                        isShowingDirectStreamSheet = true
+                    } label: {
+                        Label(
+                            LocalizedStringKey("library.direct_stream.add"),
+                            systemImage: "link.badge.plus"
+                        )
+                    }
                 } label: {
                     Label(
-                        LocalizedStringKey("library.local_audio.import"),
-                        systemImage: "square.and.arrow.down"
+                        LocalizedStringKey("action.add"),
+                        systemImage: "plus"
                     )
                 }
-                .disabled(viewModel.isImportingAudio)
             }
+        }
+        .sheet(isPresented: $isShowingDirectStreamSheet) {
+            AddDirectAudioStreamSheet(viewModel: viewModel)
         }
         .fileImporter(
             isPresented: $isShowingAudioImporter,

@@ -220,6 +220,104 @@ struct LocalAudioStoreTests {
         #expect(reconciled == expectedURL)
     }
 
+    @MainActor
+    @Test func directHTTPSAudioStreamPersistsInLibraryFavoritesPlaylistsAndRejectsUnsafeURLs() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MusiVibe-DirectStreamTests-\(UUID().uuidString)", isDirectory: true)
+        let storeDir = rootDir.appendingPathComponent(LocalAudioStore.directoryName, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let store = LocalAudioStore(directoryURL: storeDir, defaultArtistName: "Local Audio")
+        let container = try ModelContainerFactory.makeInMemory()
+        let repository = SwiftDataLibraryRepository(
+            modelContext: container.mainContext,
+            localAudioStore: store
+        )
+        let viewModel = LibraryViewModel(repository: repository, localAudioStore: store)
+
+        // Reject insecure HTTP, private SSRF host, and local file URL in stream form
+        #expect(
+            viewModel.addDirectAudioStream(
+                title: "Bad HTTP",
+                artistName: "Radio",
+                urlString: "http://radio.example.com/live.mp3"
+            ) == nil
+        )
+        #expect(viewModel.errorMessageKey == "library.direct_stream.error.invalid_url")
+
+        #expect(
+            viewModel.addDirectAudioStream(
+                title: "Bad SSRF",
+                artistName: "Radio",
+                urlString: "https://127.0.0.1/internal.mp3"
+            ) == nil
+        )
+        #expect(viewModel.errorMessageKey == "library.direct_stream.error.invalid_url")
+
+        #expect(
+            viewModel.addDirectAudioStream(
+                title: "Bad File",
+                artistName: "Radio",
+                urlString: "file:///etc/passwd"
+            ) == nil
+        )
+        #expect(viewModel.errorMessageKey == "library.direct_stream.error.invalid_url")
+
+        // Valid public HTTPS audio stream persists cleanly across Imported, Favorites, and Playlists
+        let added = try #require(
+            viewModel.addDirectAudioStream(
+                title: "Lo-Fi Radio",
+                artistName: "MusiVibe FM",
+                urlString: "https://stream.example.org/lofi/live.m4a"
+            )
+        )
+        #expect(viewModel.errorMessageKey == nil)
+        #expect(added.id.hasPrefix("stream:"))
+        #expect(added.title == "Lo-Fi Radio")
+        #expect(added.artistName == "MusiVibe FM")
+        #expect(viewModel.importedTracks.map(\.id) == [added.id])
+
+        guard case .directAudio(let streamURL) = added.source else {
+            Issue.record("Expected directAudio source for saved HTTPS stream")
+            return
+        }
+        #expect(streamURL.absoluteString == "https://stream.example.org/lofi/live.m4a")
+
+        #expect(viewModel.toggleFavorite(added) == true)
+        #expect(try repository.fetchFavorites().map(\.id) == [added.id])
+
+        let playlist = try #require(viewModel.createPlaylist(name: "Background Mix"))
+        #expect(viewModel.addTrack(added, toPlaylist: playlist.id) == true)
+        #expect(try repository.fetchPlaylistDetail(id: playlist.id).tracks.map(\.id) == [added.id])
+
+        _ = AddDirectAudioStreamSheet(viewModel: viewModel)
+
+        viewModel.deleteImportedTrack(trackID: added.id)
+        #expect(viewModel.importedTracks.isEmpty)
+        #expect(viewModel.errorMessageKey == nil)
+    }
+
+    @Test func storedTrackCodecReconcilesStaleContainerUUIDLocalArtworkURL() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MusiVibeArtworkReconcile-\(UUID().uuidString)", isDirectory: true)
+        let audioDir = rootDir.appendingPathComponent(LocalAudioStore.directoryName, isDirectory: true)
+        let artworkDir = rootDir.appendingPathComponent(LocalAudioStore.artworkDirectoryName, isDirectory: true)
+        try FileManager.default.createDirectory(at: artworkDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let artworkFile = artworkDir.appendingPathComponent("cover-123.jpg", isDirectory: false)
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: artworkFile)
+
+        let store = LocalAudioStore(directoryURL: audioDir, defaultArtistName: "Local Audio")
+        let expectedURL = try #require(store.artworkFileURL(forRelativeFileName: "cover-123.jpg"))
+
+        let staleURL = try #require(
+            URL(string: "file:///var/mobile/Containers/Data/Application/OLD-UUID/Library/Application%20Support/MusiVibe/\(LocalAudioStore.artworkDirectoryName)/cover-123.jpg")
+        )
+        let reconciled = StoredTrackCodec.reconciledLocalArtworkURL(staleURL, localAudioStore: store)
+        #expect(reconciled == expectedURL)
+    }
+
     private func makeSilentWAVData(
         durationSeconds: Double,
         sampleRate: UInt32 = 8_000

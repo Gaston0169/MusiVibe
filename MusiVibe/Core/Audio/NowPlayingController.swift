@@ -401,8 +401,11 @@ final class NowPlayingController: NowPlayingControlling {
     }
 
     private nonisolated static func defaultArtworkDataLoader(for url: URL) async -> Data? {
-        guard let validated = try? URLValidator.validate(url, policy: .mediaImage) else {
+        guard let validated = ArtworkURLResolver.validatedURL(from: url) else {
             return nil
+        }
+        if validated.isFileURL {
+            return try? Data(contentsOf: validated)
         }
         var request = URLRequest(url: validated)
         request.timeoutInterval = 10

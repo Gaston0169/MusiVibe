@@ -33,9 +33,11 @@ protocol LibraryRepositoryProtocol {
     func removeSearchHistoryItem(normalizedQuery: String) throws(LibraryError)
     func clearSearchHistory() throws(LibraryError)
 
-    // Imported Local Audio
+    // Imported Local Audio & Direct HTTPS Audio Streams
     func fetchImportedTracks() throws(LibraryError) -> [Track]
     func saveImportedTracks(_ drafts: [ImportedLocalAudioDraft]) throws(LibraryError)
+    @discardableResult
+    func addDirectAudioStream(title: String, artistName: String, urlString: String) throws(LibraryError) -> Track
     @discardableResult
     func deleteImportedTrack(trackID: String) throws(LibraryError) -> String?
 }
@@ -334,7 +336,7 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         try saveContext()
     }
 
-    // MARK: - Imported Local Audio
+    // MARK: - Imported Local Audio & Direct HTTPS Audio Streams
 
     func fetchImportedTracks() throws(LibraryError) -> [Track] {
         let descriptor = FetchDescriptor<ImportedTrackEntity>(
@@ -344,9 +346,14 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
             ]
         )
         return try fetch(descriptor).compactMap { entity in
-            entity.toTrack { relativeFileName in
-                localAudioStore.fileURL(forRelativeFileName: relativeFileName)
-            }
+            entity.toTrack(
+                resolvingFileURL: { relativeFileName in
+                    localAudioStore.fileURL(forRelativeFileName: relativeFileName)
+                },
+                resolvingArtworkURL: { artworkRelativeFileName in
+                    localAudioStore.artworkFileURL(forRelativeFileName: artworkRelativeFileName)
+                }
+            )
         }
     }
 
@@ -391,6 +398,53 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
     }
 
     @discardableResult
+    func addDirectAudioStream(
+        title: String,
+        artistName: String,
+        urlString: String
+    ) throws(LibraryError) -> Track {
+        let sanitizedTitle = try sanitizePlaylistName(title)
+        let sanitizedArtistCandidate = InputSanitizer.sanitizeLocalFilter(artistName)
+        let resolvedArtist = sanitizedArtistCandidate.isEmpty
+            ? String(localized: "library.local_audio.unknown_artist")
+            : sanitizedArtistCandidate
+
+        let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validatedURL: URL
+        do {
+            validatedURL = try URLValidator.validate(trimmedURL, policy: .directAudioPublicHTTPS)
+        } catch {
+            throw .invalidDirectAudioURL(error)
+        }
+
+        guard !validatedURL.isFileURL else {
+            throw .invalidDirectAudioURL(.insecureScheme(validatedURL.scheme))
+        }
+
+        let trackID = "stream:\(UUID().uuidString)"
+        let entity = ImportedTrackEntity(
+            directStreamTrackID: trackID,
+            title: sanitizedTitle,
+            artistName: resolvedArtist,
+            remoteAudioURL: validatedURL,
+            importedAt: timeProvider.now()
+        )
+        modelContext.insert(entity)
+        try saveContext()
+
+        return Track(
+            id: trackID,
+            title: sanitizedTitle,
+            artistName: resolvedArtist,
+            artistChannelID: nil,
+            artworkURL: nil,
+            durationSeconds: nil,
+            isEmbeddable: true,
+            source: .directAudio(url: validatedURL)
+        )
+    }
+
+    @discardableResult
     func deleteImportedTrack(trackID: String) throws(LibraryError) -> String? {
         let targetID = trackID
         var descriptor = FetchDescriptor<ImportedTrackEntity>(
@@ -402,10 +456,16 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         }
 
         let relativeFileName = existing.relativeFileName
+        let artworkRelativeFileName = existing.artworkRelativeFileName
         modelContext.delete(existing)
         try saveContext()
-        localAudioStore.deleteAudioFile(relativeFileName: relativeFileName)
-        return relativeFileName
+        if !relativeFileName.isEmpty {
+            localAudioStore.deleteAudioFile(relativeFileName: relativeFileName)
+        }
+        if let artworkRelativeFileName, !artworkRelativeFileName.isEmpty {
+            localAudioStore.deleteArtworkFile(relativeFileName: artworkRelativeFileName)
+        }
+        return relativeFileName.isEmpty ? nil : relativeFileName
     }
 
     // MARK: - Pure Ordering Helper

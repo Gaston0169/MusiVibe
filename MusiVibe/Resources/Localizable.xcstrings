@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "fr",
   "strings": {
+    "action.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajouter"
+          }
+        }
+      }
+    },
     "action.add_to_playlist": {
       "localizations": {
         "en": {
@@ -876,6 +893,125 @@
         }
       }
     },
+    "library.direct_stream.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Audio Stream (URL)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajouter un flux audio (URL)"
+          }
+        }
+      }
+    },
+    "library.direct_stream.artist_placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Artist (optional)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Artiste (optionnel)"
+          }
+        }
+      }
+    },
+    "library.direct_stream.error.invalid_url": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a valid title and a public HTTPS direct audio URL (e.g. MP3, M4A, WAV, HLS)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saisissez un titre valide et une URL HTTPS publique directe (ex. MP3, M4A, WAV, HLS)."
+          }
+        }
+      }
+    },
+    "library.direct_stream.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supports direct HTTPS audio links (MP3, M4A, WAV, AAC, FLAC, HLS) with continuous background and Lock Screen playback."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prend en charge les liens audio directs HTTPS (MP3, M4A, WAV, AAC, FLAC, HLS) avec lecture continue en arrière-plan et écran verrouillé."
+          }
+        }
+      }
+    },
+    "library.direct_stream.sheet_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct Audio Stream"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flux audio direct"
+          }
+        }
+      }
+    },
+    "library.direct_stream.title_placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Track or stream title"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titre du morceau ou flux"
+          }
+        }
+      }
+    },
+    "library.direct_stream.url_placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "https://example.com/audio.mp3"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "https://exemple.com/audio.mp3"
+          }
+        }
+      }
+    },
     "library.favorites.empty.message": {
       "localizations": {
         "en": {
@@ -1416,6 +1552,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "AirPlay et appareils audio"
+          }
+        }
+      }
+    },
+    "player.badge.direct_stream": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio Stream"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flux audio"
           }
         }
       }

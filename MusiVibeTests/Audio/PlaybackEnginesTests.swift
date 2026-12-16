@@ -373,19 +373,26 @@ struct PlaybackEnginesTests {
         #expect(AVPlayerAudioEngine.clampedSeekTime(45, duration: .nan) == 45)
     }
 
-    @Test func avPlayerAudioEngineRejectsYouTubeAndDisallowedURLsAndEmitsIdleOnStop() async throws {
+    @Test func avPlayerAudioEngineRejectsYouTubePrivateAndInsecureURLsAndEmitsIdleOnStop() async throws {
         let youTubeTrack = Track(
             id: "yt-1",
             title: "YouTube Track",
             artistName: "Artist",
             source: .youTube(videoID: "dQw4w9WgXcQ")
         )
-        let disallowedRemoteURL = try #require(URL(string: "https://evil.example.com/a.mp3"))
-        let disallowedRemoteTrack = Track(
-            id: "remote-1",
-            title: "Disallowed Remote",
+        let privateHostURL = try #require(URL(string: "https://192.168.1.25/a.mp3"))
+        let privateHostTrack = Track(
+            id: "remote-private-1",
+            title: "Disallowed Private Host",
             artistName: "Artist",
-            source: .directAudio(url: disallowedRemoteURL)
+            source: .directAudio(url: privateHostURL)
+        )
+        let localhostURL = try #require(URL(string: "https://localhost/a.mp3"))
+        let localhostTrack = Track(
+            id: "remote-localhost-1",
+            title: "Disallowed Localhost",
+            artistName: "Artist",
+            source: .directAudio(url: localhostURL)
         )
         let insecureURL = try #require(URL(string: "http://example.com/a.mp3"))
         let insecureTrack = Track(
@@ -400,7 +407,8 @@ struct PlaybackEnginesTests {
             let engine = AVPlayerAudioEngine(notificationCenter: NotificationCenter())
             weakEngine = engine
             engine.load(youTubeTrack, autoPlay: true)
-            engine.load(disallowedRemoteTrack, autoPlay: true)
+            engine.load(privateHostTrack, autoPlay: true)
+            engine.load(localhostTrack, autoPlay: true)
             engine.load(insecureTrack, autoPlay: true)
             engine.stop()
             #expect(engine.currentTrackID == nil)
@@ -409,8 +417,9 @@ struct PlaybackEnginesTests {
 
         #expect(weakEngine == nil)
 
-        let received = await collectEvents(from: stream, maxCount: 4)
+        let received = await collectEvents(from: stream, maxCount: 5)
         #expect(received == [
+            .stateChanged(.failed(.invalidSource)),
             .stateChanged(.failed(.invalidSource)),
             .stateChanged(.failed(.invalidSource)),
             .stateChanged(.failed(.invalidSource)),
