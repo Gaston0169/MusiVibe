@@ -40,8 +40,12 @@ actor FallbackMusicCatalogService: MusicCatalogService {
         let primaryService = primary
         let fallbackService = fallback
         return try await executeWithFallback(
-            primaryOperation: { try await primaryService.fetchTrendingTracks(regionCode: regionCode) },
-            fallbackOperation: { try await fallbackService.fetchTrendingTracks(regionCode: regionCode) }
+            primaryOperation: { () async throws(NetworkError) -> [Track] in
+                try await primaryService.fetchTrendingTracks(regionCode: regionCode)
+            },
+            fallbackOperation: { () async throws(NetworkError) -> [Track] in
+                try await fallbackService.fetchTrendingTracks(regionCode: regionCode)
+            }
         )
     }
 
@@ -49,8 +53,12 @@ actor FallbackMusicCatalogService: MusicCatalogService {
         let primaryService = primary
         let fallbackService = fallback
         return try await executeWithFallback(
-            primaryOperation: { try await primaryService.fetchMoodTracks(mood: mood) },
-            fallbackOperation: { try await fallbackService.fetchMoodTracks(mood: mood) }
+            primaryOperation: { () async throws(NetworkError) -> [Track] in
+                try await primaryService.fetchMoodTracks(mood: mood)
+            },
+            fallbackOperation: { () async throws(NetworkError) -> [Track] in
+                try await fallbackService.fetchMoodTracks(mood: mood)
+            }
         )
     }
 
@@ -63,8 +71,12 @@ actor FallbackMusicCatalogService: MusicCatalogService {
         let fallbackService = fallback
         let fallbackPageToken = InvidiousEndpoint.isNumericPageToken(pageToken) ? pageToken : nil
         return try await executeWithFallback(
-            primaryOperation: { try await primaryService.search(query: query, scope: scope, pageToken: pageToken) },
-            fallbackOperation: { try await fallbackService.search(query: query, scope: scope, pageToken: fallbackPageToken) }
+            primaryOperation: { () async throws(NetworkError) -> YouTubeSearchPage in
+                try await primaryService.search(query: query, scope: scope, pageToken: pageToken)
+            },
+            fallbackOperation: { () async throws(NetworkError) -> YouTubeSearchPage in
+                try await fallbackService.search(query: query, scope: scope, pageToken: fallbackPageToken)
+            }
         )
     }
 
@@ -72,8 +84,12 @@ actor FallbackMusicCatalogService: MusicCatalogService {
         let primaryService = primary
         let fallbackService = fallback
         return try await executeWithFallback(
-            primaryOperation: { try await primaryService.fetchArtistDetail(channelID: channelID) },
-            fallbackOperation: { try await fallbackService.fetchArtistDetail(channelID: channelID) }
+            primaryOperation: { () async throws(NetworkError) -> ArtistDetail in
+                try await primaryService.fetchArtistDetail(channelID: channelID)
+            },
+            fallbackOperation: { () async throws(NetworkError) -> ArtistDetail in
+                try await fallbackService.fetchArtistDetail(channelID: channelID)
+            }
         )
     }
 
@@ -81,8 +97,12 @@ actor FallbackMusicCatalogService: MusicCatalogService {
         let primaryService = primary
         let fallbackService = fallback
         return try await executeWithFallback(
-            primaryOperation: { try await primaryService.fetchPlaylistTracks(playlistID: playlistID) },
-            fallbackOperation: { try await fallbackService.fetchPlaylistTracks(playlistID: playlistID) }
+            primaryOperation: { () async throws(NetworkError) -> [Track] in
+                try await primaryService.fetchPlaylistTracks(playlistID: playlistID)
+            },
+            fallbackOperation: { () async throws(NetworkError) -> [Track] in
+                try await fallbackService.fetchPlaylistTracks(playlistID: playlistID)
+            }
         )
     }
 

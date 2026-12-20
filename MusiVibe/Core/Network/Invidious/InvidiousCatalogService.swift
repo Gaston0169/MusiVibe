@@ -41,7 +41,7 @@ actor InvidiousCatalogService: MusicCatalogService {
         let cacheKey = "invidious:trending:\(normalizedRegion)"
 
         return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.trendingTTL) { () async throws(NetworkError) -> [Track] in
-            let dtos = try await self.performWithFailover(as: [InvidiousTrendingVideoDTO].self) { baseURL in
+            let dtos = try await self.performWithFailover(as: [InvidiousTrendingVideoDTO].self) { (baseURL: URL) throws(NetworkError) -> URLRequest in
                 try InvidiousEndpoint.trendingMusic(baseURL: baseURL, regionCode: normalizedRegion)
             }
             return dtos.compactMap { $0.toTrack() }
@@ -61,7 +61,7 @@ actor InvidiousCatalogService: MusicCatalogService {
         let cacheKey = "invidious:mood:\(normalizedID):\(sanitizedQuery.lowercased())"
 
         return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.moodTTL) { () async throws(NetworkError) -> [Track] in
-            let items = try await self.performWithFailover(as: [InvidiousSearchItemDTO].self) { baseURL in
+            let items = try await self.performWithFailover(as: [InvidiousSearchItemDTO].self) { (baseURL: URL) throws(NetworkError) -> URLRequest in
                 try InvidiousEndpoint.search(
                     baseURL: baseURL,
                     query: sanitizedQuery,
@@ -90,7 +90,7 @@ actor InvidiousCatalogService: MusicCatalogService {
         let cacheKey = "invidious:search:\(scope.rawValue):\(sanitizedQuery.lowercased()):\(page)"
 
         return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.searchTTL) { () async throws(NetworkError) -> YouTubeSearchPage in
-            let items = try await self.performWithFailover(as: [InvidiousSearchItemDTO].self) { baseURL in
+            let items = try await self.performWithFailover(as: [InvidiousSearchItemDTO].self) { (baseURL: URL) throws(NetworkError) -> URLRequest in
                 try InvidiousEndpoint.search(
                     baseURL: baseURL,
                     query: sanitizedQuery,
@@ -125,7 +125,7 @@ actor InvidiousCatalogService: MusicCatalogService {
         return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.artistDetailTTL) { () async throws(NetworkError) -> ArtistDetail in
             let (channelDTO, succeededBaseURL) = try await self.performWithFailoverReturningOrigin(
                 as: InvidiousChannelDTO.self
-            ) { baseURL in
+            ) { (baseURL: URL) throws(NetworkError) -> URLRequest in
                 try InvidiousEndpoint.channelDetail(baseURL: baseURL, channelID: trimmedID)
             }
 
@@ -156,7 +156,7 @@ actor InvidiousCatalogService: MusicCatalogService {
         let cacheKey = "invidious:playlist:\(trimmedID)"
 
         return try await cachedOrCoalesced(cacheKey: cacheKey, ttl: Self.playlistTTL) { () async throws(NetworkError) -> [Track] in
-            let playlistDTO = try await self.performWithFailover(as: InvidiousPlaylistDTO.self) { baseURL in
+            let playlistDTO = try await self.performWithFailover(as: InvidiousPlaylistDTO.self) { (baseURL: URL) throws(NetworkError) -> URLRequest in
                 try InvidiousEndpoint.playlistDetail(baseURL: baseURL, playlistID: trimmedID)
             }
             return playlistDTO.toTracks()
