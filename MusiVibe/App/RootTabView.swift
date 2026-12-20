@@ -96,7 +96,7 @@ struct RootTabView: View {
 
     @ViewBuilder
     private var discoverContent: some View {
-        if !container.isAPIKeyConfigured {
+        if !container.isCatalogAvailable {
             apiKeyMissingFeedback(for: .discover)
         } else {
             DiscoverView(
@@ -111,7 +111,7 @@ struct RootTabView: View {
 
     @ViewBuilder
     private var musicContent: some View {
-        if !container.isAPIKeyConfigured {
+        if !container.isCatalogAvailable {
             apiKeyMissingFeedback(for: .music)
         } else {
             MusicSearchView(

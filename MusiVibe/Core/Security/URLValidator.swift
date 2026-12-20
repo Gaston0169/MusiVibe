@@ -3,6 +3,7 @@ import Foundation
 /// Validation policy defining allowed URL schemes, local file access, and exact host allowlists.
 enum URLValidationPolicy: Equatable, Sendable {
     case api
+    case publicHTTPSAPI
     case mediaImage
     case webTopLevel
     case directAudio(allowedRemoteHosts: Set<String> = [])
@@ -81,6 +82,13 @@ enum URLValidator: Sendable {
         }
 
         if case .directAudioPublicHTTPS = policy {
+            guard isPublicHTTPSHost(host) else {
+                throw .disallowedHost(host)
+            }
+            return url
+        }
+
+        if case .publicHTTPSAPI = policy {
             guard isPublicHTTPSHost(host) else {
                 throw .disallowedHost(host)
             }
@@ -259,7 +267,7 @@ enum URLValidator: Sendable {
             return webTopLevelAllowedHosts
         case .directAudio(let allowedRemoteHosts):
             return Set(allowedRemoteHosts.map { $0.lowercased() })
-        case .directAudioPublicHTTPS, .localArtworkFile:
+        case .directAudioPublicHTTPS, .publicHTTPSAPI, .localArtworkFile:
             return []
         }
     }

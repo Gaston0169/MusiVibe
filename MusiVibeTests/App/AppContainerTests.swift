@@ -55,15 +55,19 @@ struct AppContainerTests {
             let container = AppContainer(authorizer: authorizer)
             #expect(container.selectedTab == .home)
             #expect(container.isAPIKeyConfigured == false)
+            #expect(container.isCatalogAvailable == true)
+            #expect(container.catalogService is FallbackMusicCatalogService)
 
             _ = RootTabView(container: container)
 
             container.openQuickSearch()
             #expect(container.selectedTab == .music)
-            #expect(container.musicSearchViewModel.isSearchPresented == false)
+            #expect(container.musicSearchViewModel.isSearchPresented == true)
 
             container.selectedTab = .library
             #expect(container.selectedTab == .library)
+            container.musicSearchViewModel.tearDown()
+            container.playerCoordinator.tearDown()
         }
     }
 
@@ -93,20 +97,23 @@ struct AppContainerTests {
     @MainActor
     @Test func liveContainerFactoryConstructsCleanly() {
         let container = AppContainer.live()
+        defer { container.playerCoordinator.tearDown() }
         #expect(container.selectedTab == .home)
-        #expect(container.catalogService is YouTubeAPIService)
+        #expect(container.catalogService is FallbackMusicCatalogService)
+        #expect(container.isCatalogAvailable == true)
         _ = container.isAPIKeyConfigured
         _ = RootTabView(container: container)
     }
 
     @MainActor
-    @Test func catalogServiceDefaultsToYouTubeAPIServiceAndSupportsInjection() async throws {
+    @Test func catalogServiceDefaultsToFallbackMusicCatalogServiceAndSupportsInjection() async throws {
         let authorizer = SecretsConfigAuthorizer(
             infoDictionary: ["YOUTUBE_API_KEY": "TEST_YOUTUBE_API_KEY_VALUE"],
             bundleIdentifier: "com.musivibe.ios"
         )
         let defaultContainer = AppContainer(authorizer: authorizer)
-        #expect(defaultContainer.catalogService is YouTubeAPIService)
+        defer { defaultContainer.playerCoordinator.tearDown() }
+        #expect(defaultContainer.catalogService is FallbackMusicCatalogService)
 
         let stubTrack = Track(
             id: "mock-track-1",

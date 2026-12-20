@@ -51,6 +51,7 @@ final class PlayerCoordinator {
     private let audioSessionManager: any AudioSessionManaging
     private let nowPlayingController: any NowPlayingControlling
     private let libraryRepository: any LibraryRepositoryProtocol
+    private let streamResolver: (any YouTubeAudioStreamResolving)?
     private let onListeningHistoryUpdated: (@MainActor () -> Void)?
 
     private(set) var currentTrack: Track? = nil
@@ -79,6 +80,12 @@ final class PlayerCoordinator {
     @ObservationIgnored private var lastPublishedHasPrevious: Bool? = nil
     @ObservationIgnored private let taskBag = CancellableTaskBag()
     @ObservationIgnored private let nowPlayingReassertCanceller = SingleTaskCanceller()
+    @ObservationIgnored private let streamResolutionCanceller = SingleTaskCanceller()
+    @ObservationIgnored private var isResolvingYouTubeStream: Bool = false
+    @ObservationIgnored private var pendingResolutionAutoPlay: Bool = true
+    @ObservationIgnored private var isPlayingResolvedYouTubeAudio: Bool = false
+    @ObservationIgnored private var hasFallenBackToYouTubeForCurrentSession: Bool = false
+    @ObservationIgnored private var pendingYouTubeResumeTime: TimeInterval? = nil
 
     var isPlaying: Bool { playbackState == .playing }
     var isLoading: Bool { playbackState == .loading }
@@ -100,6 +107,7 @@ final class PlayerCoordinator {
         audioSessionManager: any AudioSessionManaging,
         nowPlayingController: any NowPlayingControlling,
         libraryRepository: any LibraryRepositoryProtocol,
+        streamResolver: (any YouTubeAudioStreamResolving)? = nil,
         onListeningHistoryUpdated: (@MainActor () -> Void)? = nil
     ) {
         self.youTubeEngine = youTubeEngine
@@ -107,6 +115,7 @@ final class PlayerCoordinator {
         self.audioSessionManager = audioSessionManager
         self.nowPlayingController = nowPlayingController
         self.libraryRepository = libraryRepository
+        self.streamResolver = streamResolver
         self.onListeningHistoryUpdated = onListeningHistoryUpdated
 
         startEventListeners()
@@ -153,6 +162,15 @@ final class PlayerCoordinator {
         guard let track = currentTrack else { return }
         try? audioSessionManager.activateForPlayback()
 
+        if isResolvingYouTubeStream {
+            pendingResolutionAutoPlay = true
+            playbackState = .loading
+            nowPlayingController.setActive(true, mode: .fullControl)
+            syncNowPlayingQueueAvailability()
+            syncNowPlaying()
+            return
+        }
+
         switch playbackState {
         case .idle, .failed:
             startTrack(track, autoPlay: true)
@@ -177,6 +195,12 @@ final class PlayerCoordinator {
     func pause() {
         wasPlayingBeforeInterruption = false
         wasPlayingYouTubeBeforeBackground = false
+        if isResolvingYouTubeStream {
+            pendingResolutionAutoPlay = false
+            playbackState = .paused
+            syncNowPlaying()
+            return
+        }
         activeEngine?.pause()
     }
 
@@ -283,17 +307,24 @@ final class PlayerCoordinator {
 
     /// Toggles YouTube video visibility inside the player. Hiding video also hides the compact floating window.
     func toggleVideoVisibility() {
+        let wasVisible = isVideoVisible
         isVideoVisible.toggle()
         if !isVideoVisible {
             isFloatingVideoEnabled = false
+        } else if !wasVisible {
+            handOffResolvedYouTubeAudioToVideoIfNeeded()
         }
     }
 
     /// Toggles the optional compact floating video window when the player is collapsed.
     func toggleFloatingVideo() {
+        let wasVisible = isVideoVisible
         isFloatingVideoEnabled.toggle()
         if isFloatingVideoEnabled {
             isVideoVisible = true
+            if !wasVisible {
+                handOffResolvedYouTubeAudioToVideoIfNeeded()
+            }
         }
     }
 
@@ -321,7 +352,13 @@ final class PlayerCoordinator {
 
     func stop() {
         nowPlayingReassertCanceller.cancel()
+        streamResolutionCanceller.cancel()
         activeEngineKind = nil
+        isResolvingYouTubeStream = false
+        pendingResolutionAutoPlay = true
+        isPlayingResolvedYouTubeAudio = false
+        hasFallenBackToYouTubeForCurrentSession = false
+        pendingYouTubeResumeTime = nil
         youTubeEngine.stop()
         directAudioEngine.stop()
         currentTrack = nil
@@ -346,12 +383,13 @@ final class PlayerCoordinator {
 
     func tearDown() {
         nowPlayingReassertCanceller.cancel()
+        streamResolutionCanceller.cancel()
         taskBag.cancelAll()
     }
 
     /// Re-asserts audio session and Now Playing ownership when the scene resigns active (e.g. Lock button or App Switcher).
     func handleSceneWillResignActive() {
-        guard hasActiveSession, let activeEngineKind else {
+        guard hasActiveSession, let mode = effectiveNowPlayingMode else {
             return
         }
         if activeEngineKind == .youTube, (isPlaying || isLoading), !isPictureInPictureActive {
@@ -360,14 +398,14 @@ final class PlayerCoordinator {
         if isPlaying || isLoading {
             try? audioSessionManager.activateForPlayback()
         }
-        nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))
+        nowPlayingController.setActive(true, mode: mode)
         syncNowPlayingQueueAvailability()
         syncNowPlaying()
     }
 
     /// Re-asserts audio session and MusiVibe Now Playing ownership when moving to background or locking the screen.
     func handleSceneDidEnterBackground() {
-        guard hasActiveSession, let activeEngineKind else {
+        guard hasActiveSession, let mode = effectiveNowPlayingMode else {
             nowPlayingController.clear()
             return
         }
@@ -377,20 +415,20 @@ final class PlayerCoordinator {
         if isPlaying || isLoading {
             try? audioSessionManager.activateForPlayback()
         }
-        nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))
+        nowPlayingController.setActive(true, mode: mode)
         syncNowPlayingQueueAvailability()
         syncNowPlaying()
     }
 
     /// Re-syncs audio session, MusiVibe Now Playing ownership, and YouTube playback state upon returning active.
     func handleSceneDidBecomeActive() {
-        guard hasActiveSession, let activeEngineKind else {
+        guard hasActiveSession, let mode = effectiveNowPlayingMode else {
             return
         }
         if isPlaying || isLoading {
             try? audioSessionManager.activateForPlayback()
         }
-        nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))
+        nowPlayingController.setActive(true, mode: mode)
         syncNowPlayingQueueAvailability()
         syncNowPlaying()
         if activeEngineKind == .youTube {
@@ -470,20 +508,81 @@ final class PlayerCoordinator {
         })
     }
 
+    private var effectiveNowPlayingMode: NowPlayingMode? {
+        if let activeEngineKind {
+            return Self.nowPlayingMode(for: activeEngineKind)
+        }
+        return isResolvingYouTubeStream ? .fullControl : nil
+    }
+
     private func startTrack(_ track: Track, autoPlay: Bool) {
         nowPlayingReassertCanceller.cancel()
-        let targetKind = Self.engineKind(for: track.source)
+        streamResolutionCanceller.cancel()
+        isResolvingYouTubeStream = false
+        pendingResolutionAutoPlay = autoPlay
+        isPlayingResolvedYouTubeAudio = false
+        hasFallenBackToYouTubeForCurrentSession = false
+        pendingYouTubeResumeTime = nil
 
-        if let previousKind = activeEngineKind, previousKind != targetKind {
-            // Update `activeEngineKind` before stopping the previous engine so any `.idle`
-            // event emitted by `stop()` is discarded as stale, and clear Now Playing to
-            // prevent stale metadata or remote commands across source switches.
-            activeEngineKind = targetKind
-            engine(for: previousKind).stop()
-            nowPlayingController.clear()
-        } else {
-            activeEngineKind = targetKind
+        if case .youTube(let videoID) = track.source,
+           let resolver = streamResolver,
+           !isVideoVisible {
+            let previousKind = activeEngineKind
+            // Detach active engine before pausing/stopping so stale events cannot overwrite `.loading`.
+            activeEngineKind = nil
+            switch previousKind {
+            case .youTube:
+                youTubeEngine.stop()
+                nowPlayingController.clear()
+            case .directAudio:
+                // Pause instead of stopping to preserve the background audio assertion until `replaceCurrentItem`.
+                directAudioEngine.pause()
+            case nil:
+                break
+            }
+
+            let sessionID = UUID()
+            wasPlayingBeforeInterruption = false
+            wasPlayingYouTubeBeforeBackground = false
+            currentTrack = track
+            currentTime = 0
+            duration = track.durationSeconds
+            playbackState = .loading
+            isPictureInPictureActive = false
+            currentPlaySessionID = sessionID
+            recordedPlaySessionID = nil
+            isResolvingYouTubeStream = true
+
+            try? audioSessionManager.activateForPlayback()
+            nowPlayingController.setActive(true, mode: .fullControl)
+            syncNowPlayingQueueAvailability()
+            syncNowPlaying()
+
+            streamResolutionCanceller.replace(with: Task { @MainActor [weak self] in
+                let resolvedURL = await resolver.resolveAudioStreamURL(for: videoID)
+                guard let self,
+                      !Task.isCancelled,
+                      self.currentPlaySessionID == sessionID,
+                      self.currentTrack?.id == track.id else {
+                    return
+                }
+                self.isResolvingYouTubeStream = false
+
+                if let resolvedURL, !self.isVideoVisible {
+                    self.startResolvedDirectAudio(
+                        for: track,
+                        streamURL: resolvedURL,
+                        autoPlay: self.pendingResolutionAutoPlay
+                    )
+                } else {
+                    self.startOnYouTubeEngine(track, autoPlay: self.pendingResolutionAutoPlay)
+                }
+            })
+            return
         }
+
+        let targetKind = Self.engineKind(for: track.source)
+        prepareEngineSwitch(to: targetKind)
 
         wasPlayingBeforeInterruption = false
         wasPlayingYouTubeBeforeBackground = false
@@ -503,6 +602,74 @@ final class PlayerCoordinator {
         engine(for: targetKind).load(track, autoPlay: autoPlay)
     }
 
+    private func prepareEngineSwitch(to targetKind: ActiveEngineKind) {
+        if let previousKind = activeEngineKind, previousKind != targetKind {
+            // Update `activeEngineKind` before stopping the previous engine so any `.idle`
+            // event emitted by `stop()` is discarded as stale, and clear Now Playing to
+            // prevent stale metadata or remote commands across source switches.
+            activeEngineKind = targetKind
+            engine(for: previousKind).stop()
+            nowPlayingController.clear()
+        } else {
+            activeEngineKind = targetKind
+        }
+    }
+
+    private func startResolvedDirectAudio(for track: Track, streamURL: URL, autoPlay: Bool) {
+        isPlayingResolvedYouTubeAudio = true
+        prepareEngineSwitch(to: .directAudio)
+        try? audioSessionManager.activateForPlayback()
+        nowPlayingController.setActive(true, mode: .fullControl)
+        syncNowPlayingQueueAvailability()
+        syncNowPlaying()
+
+        let resolvedTrack = Track(
+            id: track.id,
+            title: track.title,
+            artistName: track.artistName,
+            artistChannelID: track.artistChannelID,
+            artworkURL: track.artworkURL,
+            durationSeconds: track.durationSeconds,
+            isEmbeddable: track.isEmbeddable,
+            source: .directAudio(url: streamURL)
+        )
+        directAudioEngine.load(resolvedTrack, autoPlay: autoPlay)
+    }
+
+    private func startOnYouTubeEngine(_ track: Track, autoPlay: Bool) {
+        isPlayingResolvedYouTubeAudio = false
+        if activeEngineKind != .youTube {
+            activeEngineKind = .youTube
+            directAudioEngine.stop()
+            nowPlayingController.clear()
+        }
+        playbackState = .loading
+        try? audioSessionManager.activateForPlayback()
+        nowPlayingController.setActive(true, mode: .coordinatedWebView)
+        syncNowPlayingQueueAvailability()
+        syncNowPlaying()
+        youTubeEngine.load(track, autoPlay: autoPlay)
+    }
+
+    private func handOffResolvedYouTubeAudioToVideoIfNeeded() {
+        guard let track = currentTrack, case .youTube = track.source else {
+            return
+        }
+        if isResolvingYouTubeStream {
+            streamResolutionCanceller.cancel()
+            isResolvingYouTubeStream = false
+            startOnYouTubeEngine(track, autoPlay: pendingResolutionAutoPlay)
+            return
+        }
+        guard isPlayingResolvedYouTubeAudio else {
+            return
+        }
+        let shouldResume = isPlaying || isLoading
+        let resumePosition = currentTime
+        pendingYouTubeResumeTime = resumePosition > 0 ? resumePosition : nil
+        startOnYouTubeEngine(track, autoPlay: shouldResume)
+    }
+
     private func handleEngineEvent(_ event: PlaybackEngineEvent, from sourceKind: ActiveEngineKind) {
         guard sourceKind == activeEngineKind else {
             return
@@ -513,6 +680,23 @@ final class PlayerCoordinator {
             switch newState {
             case .failed(let error):
                 wasPlayingYouTubeBeforeBackground = false
+                if sourceKind == .directAudio,
+                   isPlayingResolvedYouTubeAudio,
+                   !hasFallenBackToYouTubeForCurrentSession,
+                   let track = currentTrack,
+                   case .youTube(let videoID) = track.source {
+                    hasFallenBackToYouTubeForCurrentSession = true
+                    let resumePosition = currentTime
+                    pendingYouTubeResumeTime = resumePosition > 0 ? resumePosition : nil
+                    if let resolver = streamResolver {
+                        Task {
+                            await resolver.invalidateCachedStream(for: videoID)
+                        }
+                    }
+                    startOnYouTubeEngine(track, autoPlay: true)
+                    return
+                }
+
                 if case .notEmbeddable(let videoID) = error {
                     handleNotEmbeddable(videoID: videoID)
                 } else {
@@ -533,6 +717,10 @@ final class PlayerCoordinator {
                 syncNowPlayingQueueAvailability()
                 syncNowPlaying()
                 if sourceKind == .youTube {
+                    if let resumeTime = pendingYouTubeResumeTime {
+                        pendingYouTubeResumeTime = nil
+                        youTubeEngine.seek(to: resumeTime)
+                    }
                     scheduleNowPlayingOwnershipReassertion()
                 }
 

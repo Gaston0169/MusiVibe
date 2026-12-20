@@ -327,4 +327,46 @@ struct URLValidatorTests {
             _ = try URLValidator.validate("file:///tmp/ImportedArtwork/../etc/passwd", policy: .localArtworkFile)
         }
     }
+
+    @Test func publicHTTPSAPIPolicyAcceptsPublicHTTPSHostsAndRejectsLocalFilesAndSSRF() throws {
+        let invidiousInstance = try URLValidator.validate(
+            "https://invidious.f5.si/api/v1/trending?region=FR&type=Music",
+            policy: .publicHTTPSAPI
+        )
+        #expect(invidiousInstance.host(percentEncoded: false) == "invidious.f5.si")
+
+        let directoryURL = try URLValidator.validate(
+            "https://api.invidious.io:443/instances.json",
+            policy: .publicHTTPSAPI
+        )
+        #expect(directoryURL.host(percentEncoded: false) == "api.invidious.io")
+
+        #expect(throws: SecurityError.insecureScheme("file")) {
+            _ = try URLValidator.validate("file:///tmp/instances.json", policy: .publicHTTPSAPI)
+        }
+        #expect(throws: SecurityError.insecureScheme("http")) {
+            _ = try URLValidator.validate("http://invidious.f5.si/api/v1/trending", policy: .publicHTTPSAPI)
+        }
+        #expect(throws: SecurityError.credentialsNotAllowed) {
+            _ = try URLValidator.validate("https://user:pass@invidious.f5.si/api/v1/trending", policy: .publicHTTPSAPI)
+        }
+        #expect(throws: SecurityError.disallowedPort(8443)) {
+            _ = try URLValidator.validate("https://invidious.f5.si:8443/api/v1/trending", policy: .publicHTTPSAPI)
+        }
+
+        let blockedURLs = [
+            "https://localhost/api/v1/trending",
+            "https://127.0.0.1/api/v1/trending",
+            "https://10.0.0.1/api/v1/trending",
+            "https://192.168.1.10/api/v1/trending",
+            "https://169.254.169.254/latest/meta-data",
+            "https://service.local/api/v1/trending",
+            "https://[::1]/api/v1/trending"
+        ]
+        for urlString in blockedURLs {
+            #expect(throws: SecurityError.self) {
+                _ = try URLValidator.validate(urlString, policy: .publicHTTPSAPI)
+            }
+        }
+    }
 }

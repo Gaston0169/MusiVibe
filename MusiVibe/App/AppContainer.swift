@@ -20,9 +20,14 @@ final class AppContainer {
         authorizer.isConfigured
     }
 
+    var isCatalogAvailable: Bool {
+        true
+    }
+
     init(
         authorizer: any APIRequestAuthorizer,
         catalogService: (any MusicCatalogService)? = nil,
+        streamResolver: (any YouTubeAudioStreamResolving)? = nil,
         modelContainer: ModelContainer? = nil,
         libraryRepository: (any LibraryRepositoryProtocol)? = nil,
         discoverViewModel: DiscoverViewModel? = nil,
@@ -30,8 +35,28 @@ final class AppContainer {
         playerCoordinator: PlayerCoordinator? = nil,
         artworkColorExtractor: ArtworkColorExtractor? = nil
     ) {
-        let resolvedCatalogService = catalogService ?? YouTubeAPIService(
-            httpClient: URLSessionHTTPClient(authorizer: authorizer)
+        let invidiousRegistry = InvidiousInstanceRegistry()
+        let invidiousHTTPClient = InvidiousHTTPClient()
+        let resolvedCatalogService: any MusicCatalogService
+        if let catalogService {
+            resolvedCatalogService = catalogService
+        } else {
+            let primaryYouTubeService = YouTubeAPIService(
+                httpClient: URLSessionHTTPClient(authorizer: authorizer)
+            )
+            let fallbackInvidiousService = InvidiousCatalogService(
+                httpClient: invidiousHTTPClient,
+                instanceRegistry: invidiousRegistry
+            )
+            resolvedCatalogService = FallbackMusicCatalogService(
+                primary: primaryYouTubeService,
+                fallback: fallbackInvidiousService,
+                isPrimaryEnabled: { authorizer.isConfigured }
+            )
+        }
+        let resolvedStreamResolver = streamResolver ?? InvidiousAudioStreamResolver(
+            httpClient: invidiousHTTPClient,
+            instanceRegistry: invidiousRegistry
         )
         let resolvedContainer = modelContainer
             ?? (try? ModelContainerFactory.makeInMemory())
@@ -52,6 +77,7 @@ final class AppContainer {
             audioSessionManager: AudioSessionManager(),
             nowPlayingController: NowPlayingController(),
             libraryRepository: resolvedRepository,
+            streamResolver: resolvedStreamResolver,
             onListeningHistoryUpdated: { [weak resolvedLibraryViewModel] in
                 resolvedLibraryViewModel?.load()
             }
@@ -78,14 +104,14 @@ final class AppContainer {
 
     func openQuickSearch() {
         selectedTab = .music
-        if isAPIKeyConfigured {
+        if isCatalogAvailable {
             musicSearchViewModel.requestSearchFocus()
         }
     }
 
     func openSearch(for query: String) {
         selectedTab = .music
-        guard isAPIKeyConfigured else { return }
+        guard isCatalogAvailable else { return }
         musicSearchViewModel.queryText = query
         musicSearchViewModel.submitSearch()
     }
