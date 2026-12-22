@@ -369,4 +369,60 @@ struct URLValidatorTests {
             }
         }
     }
+
+    @Test func resolvedYouTubeAudioStreamPolicyAcceptsOnlyHTTPSGoogleVideoSubdomains() throws {
+        let validAdaptive = try URLValidator.validate(
+            "https://rr1---sn-4g5e6ns7.googlevideo.com/videoplayback?itag=140&expire=1700021600",
+            policy: .resolvedYouTubeAudioStream
+        )
+        #expect(validAdaptive.host(percentEncoded: false) == "rr1---sn-4g5e6ns7.googlevideo.com")
+
+        let validExplicitPort = try URLValidator.validate(
+            "https://RR2---SN.GOOGLEVIDEO.COM:443/videoplayback?itag=141",
+            policy: .resolvedYouTubeAudioStream
+        )
+        #expect(validExplicitPort.host(percentEncoded: false)?.lowercased() == "rr2---sn.googlevideo.com")
+
+        #expect(throws: SecurityError.insecureScheme("http")) {
+            _ = try URLValidator.validate(
+                "http://rr1---sn.googlevideo.com/videoplayback?itag=140",
+                policy: .resolvedYouTubeAudioStream
+            )
+        }
+        #expect(throws: SecurityError.insecureScheme("file")) {
+            _ = try URLValidator.validate(
+                "file:///tmp/track.m4a",
+                policy: .resolvedYouTubeAudioStream
+            )
+        }
+        #expect(throws: SecurityError.credentialsNotAllowed) {
+            _ = try URLValidator.validate(
+                "https://user:pass@rr1---sn.googlevideo.com/videoplayback?itag=140",
+                policy: .resolvedYouTubeAudioStream
+            )
+        }
+        #expect(throws: SecurityError.disallowedPort(8443)) {
+            _ = try URLValidator.validate(
+                "https://rr1---sn.googlevideo.com:8443/videoplayback?itag=140",
+                policy: .resolvedYouTubeAudioStream
+            )
+        }
+
+        let blockedHosts = [
+            "https://googlevideo.com/videoplayback?itag=140",
+            "https://evilgooglevideo.com/videoplayback?itag=140",
+            "https://rr1---sn.googlevideo.com.evil.com/videoplayback?itag=140",
+            "https://cdn.example.org/music/track.m4a",
+            "https://localhost/videoplayback",
+            "https://127.0.0.1/videoplayback",
+            "https://192.168.1.20/videoplayback",
+            "https://[::1]/videoplayback",
+            "https://rr1%2egooglevideo.com/videoplayback"
+        ]
+        for urlString in blockedHosts {
+            #expect(throws: SecurityError.self) {
+                _ = try URLValidator.validate(urlString, policy: .resolvedYouTubeAudioStream)
+            }
+        }
+    }
 }

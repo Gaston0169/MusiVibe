@@ -8,6 +8,7 @@ enum URLValidationPolicy: Equatable, Sendable {
     case webTopLevel
     case directAudio(allowedRemoteHosts: Set<String> = [])
     case directAudioPublicHTTPS
+    case resolvedYouTubeAudioStream
     case localArtworkFile
 }
 
@@ -90,6 +91,13 @@ enum URLValidator: Sendable {
 
         if case .publicHTTPSAPI = policy {
             guard isPublicHTTPSHost(host) else {
+                throw .disallowedHost(host)
+            }
+            return url
+        }
+
+        if case .resolvedYouTubeAudioStream = policy {
+            guard isPublicHTTPSHost(host), isYouTubeMediaStreamHost(host) else {
                 throw .disallowedHost(host)
             }
             return url
@@ -257,6 +265,14 @@ enum URLValidator: Sendable {
         return isAlphabeticTLD || isPunycodeTLD
     }
 
+    private static func isYouTubeMediaStreamHost(_ host: String) -> Bool {
+        guard host.hasSuffix(".googlevideo.com") else {
+            return false
+        }
+        let prefixLength = host.count - ".googlevideo.com".count
+        return prefixLength > 0
+    }
+
     private static func allowedHosts(for policy: URLValidationPolicy) -> Set<String> {
         switch policy {
         case .api:
@@ -267,7 +283,7 @@ enum URLValidator: Sendable {
             return webTopLevelAllowedHosts
         case .directAudio(let allowedRemoteHosts):
             return Set(allowedRemoteHosts.map { $0.lowercased() })
-        case .directAudioPublicHTTPS, .publicHTTPSAPI, .localArtworkFile:
+        case .directAudioPublicHTTPS, .publicHTTPSAPI, .resolvedYouTubeAudioStream, .localArtworkFile:
             return []
         }
     }

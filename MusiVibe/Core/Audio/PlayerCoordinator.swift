@@ -568,10 +568,13 @@ final class PlayerCoordinator {
                 }
                 self.isResolvingYouTubeStream = false
 
-                if let resolvedURL, !self.isVideoVisible {
+                if let resolvedURL,
+                   !self.isVideoVisible,
+                   let validatedURL = try? URLValidator.validate(resolvedURL, policy: .directAudioPublicHTTPS),
+                   !validatedURL.isFileURL {
                     self.startResolvedDirectAudio(
                         for: track,
-                        streamURL: resolvedURL,
+                        streamURL: validatedURL,
                         autoPlay: self.pendingResolutionAutoPlay
                     )
                 } else {
@@ -828,14 +831,14 @@ final class PlayerCoordinator {
             break
 
         case .mediaServicesWereReset:
-            guard hasActiveSession, let activeEngineKind else {
+            guard hasActiveSession, let mode = effectiveNowPlayingMode else {
                 nowPlayingController.clear()
                 return
             }
             if isPlaying || isLoading {
                 try? audioSessionManager.activateForPlayback()
             }
-            nowPlayingController.setActive(true, mode: Self.nowPlayingMode(for: activeEngineKind))
+            nowPlayingController.setActive(true, mode: mode)
             syncNowPlayingQueueAvailability()
             syncNowPlaying()
         }

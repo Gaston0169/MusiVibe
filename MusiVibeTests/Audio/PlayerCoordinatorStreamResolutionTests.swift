@@ -69,6 +69,10 @@ struct PlayerCoordinatorStreamResolutionTests {
 
         func activateForPlayback() throws { isActive = true }
         func deactivate() { isActive = false }
+
+        func emit(_ event: AudioSessionEvent) {
+            continuation.yield(event)
+        }
     }
 
     @MainActor
@@ -481,5 +485,112 @@ struct PlayerCoordinatorStreamResolutionTests {
         await settle { harness.directAudio.loadedTracks.count == 1 }
 
         #expect(harness.directAudio.loadedTracks[0].autoPlay == false)
+    }
+
+    @Test func untrustedOrFileURLFromResolverFallsBackSafelyToYouTubeEngine() async throws {
+        let localFileURL = try #require(URL(string: "file:///tmp/hijack.m4a"))
+        let insecureURL = try #require(URL(string: "http://rr1---sn.googlevideo.com/videoplayback?itag=140"))
+        let resolver = MockStreamResolver(responsesByVideoID: [
+            "vidFileHack": localFileURL,
+            "vidInsecure": insecureURL
+        ])
+        let harness = try makeHarness(resolver: resolver)
+        defer { harness.coordinator.tearDown() }
+
+        let fileTrack = Track(
+            id: "vidFileHack",
+            title: "File URL Guard",
+            artistName: "Artist",
+            source: .youTube(videoID: "vidFileHack")
+        )
+        harness.coordinator.play(fileTrack)
+        await settle { harness.youTube.loadedTracks.count == 1 }
+
+        #expect(harness.directAudio.loadedTracks.isEmpty)
+        #expect(harness.youTube.loadedTracks.count == 1)
+        #expect(harness.youTube.loadedTracks[0].track == fileTrack)
+        #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .coordinatedWebView))
+
+        let insecureTrack = Track(
+            id: "vidInsecure",
+            title: "HTTP URL Guard",
+            artistName: "Artist",
+            source: .youTube(videoID: "vidInsecure")
+        )
+        harness.coordinator.play(insecureTrack)
+        await settle { harness.youTube.loadedTracks.count == 2 }
+
+        #expect(harness.directAudio.loadedTracks.isEmpty)
+        #expect(harness.youTube.loadedTracks[1].track == insecureTrack)
+    }
+
+    @Test func trackEndedOnResolvedM4AChainsNextYouTubeTrackAutomaticallyOnAVPlayer() async throws {
+        let firstURL = try #require(URL(string: "https://rr1---sn.googlevideo.com/videoplayback?itag=140&n=1"))
+        let secondURL = try #require(URL(string: "https://rr1---sn.googlevideo.com/videoplayback?itag=140&n=2"))
+        let resolver = MockStreamResolver(responsesByVideoID: [
+            "vidChain001": firstURL,
+            "vidChain002": secondURL
+        ])
+        let harness = try makeHarness(resolver: resolver)
+        defer { harness.coordinator.tearDown() }
+
+        let firstTrack = Track(
+            id: "vidChain001",
+            title: "Track One",
+            artistName: "Artist",
+            durationSeconds: 180,
+            source: .youTube(videoID: "vidChain001")
+        )
+        let secondTrack = Track(
+            id: "vidChain002",
+            title: "Track Two",
+            artistName: "Artist",
+            durationSeconds: 210,
+            source: .youTube(videoID: "vidChain002")
+        )
+
+        harness.coordinator.play(tracks: [firstTrack, secondTrack], startingAt: 0)
+        await settle { harness.directAudio.loadedTracks.count == 1 }
+
+        harness.directAudio.emit(.stateChanged(.playing))
+        await settle { harness.coordinator.isPlaying }
+
+        // Background track end automatically resolves and loads track 2 on AVPlayerAudioEngine.
+        harness.directAudio.emit(.trackEnded)
+        await settle { harness.directAudio.loadedTracks.count == 2 }
+
+        #expect(harness.coordinator.currentTrack == secondTrack)
+        #expect(harness.directAudio.loadedTracks[1].track.source == .directAudio(url: secondURL))
+        #expect(harness.directAudio.loadedTracks[1].autoPlay == true)
+        #expect(harness.youTube.loadedTracks.isEmpty)
+        #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .fullControl))
+    }
+
+    @Test func mediaServicesResetDuringAsyncResolutionPreservesFullControlNowPlaying() async throws {
+        let resolver = MockStreamResolver(gatedVideoIDs: ["vidReset001"])
+        let harness = try makeHarness(resolver: resolver)
+        defer { harness.coordinator.tearDown() }
+
+        let track = Track(
+            id: "vidReset001",
+            title: "Reset During Resolve",
+            artistName: "Artist",
+            source: .youTube(videoID: "vidReset001")
+        )
+        harness.coordinator.play(track)
+        for _ in 0..<200 {
+            if await resolver.hasWaitingContinuation(for: "vidReset001") {
+                break
+            }
+            await Task.yield()
+        }
+
+        let initialCount = harness.nowPlaying.activeStates.count
+        harness.audioSession.emit(.mediaServicesWereReset)
+        await settle { harness.nowPlaying.activeStates.count > initialCount }
+
+        #expect(harness.audioSession.isActive == true)
+        #expect(harness.nowPlaying.activeStates.last == .init(isActive: true, mode: .fullControl))
+        await resolver.completeGated(videoID: "vidReset001", with: nil)
     }
 }

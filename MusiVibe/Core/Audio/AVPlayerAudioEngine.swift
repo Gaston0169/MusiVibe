@@ -4,15 +4,15 @@ import Foundation
 /// Non-isolated `NSObject` proxy observing `AVPlayerItem` end-of-track and mid-playback failure notifications.
 private final class AVPlayerEndObserverProxy: NSObject {
     private let notificationCenter: NotificationCenter
-    private let continuation: AsyncStream<PlaybackEngineEvent>.Continuation
+    private let onEvent: @Sendable (PlaybackEngineEvent) -> Void
 
     init(
         notificationCenter: NotificationCenter,
         item: AVPlayerItem,
-        continuation: AsyncStream<PlaybackEngineEvent>.Continuation
+        onEvent: @escaping @Sendable (PlaybackEngineEvent) -> Void
     ) {
         self.notificationCenter = notificationCenter
-        self.continuation = continuation
+        self.onEvent = onEvent
         super.init()
 
         notificationCenter.addObserver(
@@ -38,13 +38,13 @@ private final class AVPlayerEndObserverProxy: NSObject {
     }
 
     @objc private func handleDidPlayToEndTime(_ notification: Notification) {
-        continuation.yield(.trackEnded)
+        onEvent(.trackEnded)
     }
 
     @objc private func handleFailedToPlayToEndTime(_ notification: Notification) {
         let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
         let message = error?.localizedDescription ?? "AVPlayer failed to play to end"
-        continuation.yield(.stateChanged(.failed(.playbackFailed(message))))
+        onEvent(.stateChanged(.failed(.playbackFailed(message))))
     }
 }
 
@@ -161,9 +161,12 @@ final class AVPlayerAudioEngine: PlaybackEngine {
 
         endOfTrackProxy = AVPlayerEndObserverProxy(
             notificationCenter: notificationCenter,
-            item: item,
-            continuation: continuation
-        )
+            item: item
+        ) { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.handleItemTerminalEvent(event, generation: generation)
+            }
+        }
 
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         let token = player.addPeriodicTimeObserver(
@@ -301,6 +304,14 @@ final class AVPlayerAudioEngine: PlaybackEngine {
     private func handleSeekCompleted(seconds: TimeInterval, generation: UInt64) {
         guard generation == playbackGeneration, seconds.isFinite, seconds >= 0 else { return }
         continuation.yield(.progress(currentTime: seconds, duration: currentDurationSeconds))
+    }
+
+    private func handleItemTerminalEvent(_ event: PlaybackEngineEvent, generation: UInt64) {
+        guard generation == playbackGeneration else { return }
+        if case .stateChanged(.failed) = event {
+            pendingAutoPlay = false
+        }
+        continuation.yield(event)
     }
 
     private func tearDownPlaybackObservers() {

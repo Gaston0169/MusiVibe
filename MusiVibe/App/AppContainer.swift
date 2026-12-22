@@ -54,9 +54,14 @@ final class AppContainer {
                 isPrimaryEnabled: { authorizer.isConfigured }
             )
         }
-        let resolvedStreamResolver = streamResolver ?? InvidiousAudioStreamResolver(
-            httpClient: invidiousHTTPClient,
-            instanceRegistry: invidiousRegistry
+        let resolvedStreamResolver = streamResolver ?? CompositeYouTubeAudioStreamResolver(
+            primary: OnDeviceYouTubeStreamResolver(),
+            fallback: InvidiousAudioStreamResolver(
+                httpClient: invidiousHTTPClient,
+                instanceRegistry: invidiousRegistry,
+                maxInstanceAttempts: 1,
+                requestTimeout: 5
+            )
         )
         let resolvedContainer = modelContainer
             ?? (try? ModelContainerFactory.makeInMemory())

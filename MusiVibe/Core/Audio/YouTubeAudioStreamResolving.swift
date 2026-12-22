@@ -6,6 +6,50 @@ protocol YouTubeAudioStreamResolving: Sendable {
     func invalidateCachedStream(for videoID: String) async
 }
 
+/// Extended resolver contract surfacing live-stream outcomes so composite chains skip redundant fallback lookups.
+protocol DetailedYouTubeAudioStreamResolving: YouTubeAudioStreamResolving {
+    func resolveStreamOutcome(for videoID: String) async -> YouTubeAudioStreamOutcome
+}
+
+/// Chains a primary on-device stream resolver with an optional secondary fallback resolver.
+actor CompositeYouTubeAudioStreamResolver: YouTubeAudioStreamResolving {
+    private let primary: any DetailedYouTubeAudioStreamResolving
+    private let fallback: (any YouTubeAudioStreamResolving)?
+
+    init(
+        primary: any DetailedYouTubeAudioStreamResolving,
+        fallback: (any YouTubeAudioStreamResolving)? = nil
+    ) {
+        self.primary = primary
+        self.fallback = fallback
+    }
+
+    func resolveAudioStreamURL(for videoID: String) async -> URL? {
+        guard !Task.isCancelled else {
+            return nil
+        }
+
+        switch await primary.resolveStreamOutcome(for: videoID) {
+        case .resolved(let url):
+            return url
+        case .liveStream:
+            return nil
+        case .unavailable:
+            guard !Task.isCancelled, let fallback else {
+                return nil
+            }
+            return await fallback.resolveAudioStreamURL(for: videoID)
+        }
+    }
+
+    func invalidateCachedStream(for videoID: String) async {
+        await primary.invalidateCachedStream(for: videoID)
+        if let fallback {
+            await fallback.invalidateCachedStream(for: videoID)
+        }
+    }
+}
+
 /// Actor resolving M4A/AAC (`audio/mp4`) direct streams from Invidious instances with a 5-minute TTL cache.
 actor InvidiousAudioStreamResolver: YouTubeAudioStreamResolving {
     static let defaultCacheTTL: TimeInterval = 5 * 60
@@ -22,6 +66,7 @@ actor InvidiousAudioStreamResolver: YouTubeAudioStreamResolving {
     private let cacheTTL: TimeInterval
     private let maxCacheEntries: Int
     private let maxInstanceAttempts: Int
+    private let requestTimeout: TimeInterval?
 
     private var cache: [String: CacheEntry] = [:]
     private var accessCounter: UInt64 = 0
@@ -32,7 +77,8 @@ actor InvidiousAudioStreamResolver: YouTubeAudioStreamResolving {
         timeProvider: any TimeProviding = SystemTimeProvider(),
         cacheTTL: TimeInterval = InvidiousAudioStreamResolver.defaultCacheTTL,
         maxCacheEntries: Int = 64,
-        maxInstanceAttempts: Int = 3
+        maxInstanceAttempts: Int = 3,
+        requestTimeout: TimeInterval? = nil
     ) {
         self.httpClient = httpClient
         self.instanceRegistry = instanceRegistry
@@ -40,6 +86,7 @@ actor InvidiousAudioStreamResolver: YouTubeAudioStreamResolving {
         self.cacheTTL = max(1, cacheTTL)
         self.maxCacheEntries = max(1, maxCacheEntries)
         self.maxInstanceAttempts = max(1, maxInstanceAttempts)
+        self.requestTimeout = requestTimeout.map { max(1, $0) }
     }
 
     /// Resolves and caches an `AVPlayer`-compatible direct HTTPS audio URL, returning `nil` on any failure
@@ -77,8 +124,11 @@ actor InvidiousAudioStreamResolver: YouTubeAudioStreamResolving {
                 return nil
             }
             let baseURL = candidates[index]
-            guard let request = try? InvidiousEndpoint.videoDetail(baseURL: baseURL, videoID: sanitizedID) else {
+            guard var request = try? InvidiousEndpoint.videoDetail(baseURL: baseURL, videoID: sanitizedID) else {
                 continue
+            }
+            if let requestTimeout {
+                request.timeoutInterval = requestTimeout
             }
 
             do {
